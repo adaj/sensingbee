@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sensingbee"
+version = "2.0.0a1"
+description = "Uncertainty-aware spatial interpolation of urban sensor networks with machine learning and geostatistics."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.11"
+authors = [
+    {name = "Adelson de Araujo"}
+]
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "pandas>=2.1",
+    "geopandas>=1.0",
+    "shapely>=2.0",
+    "scikit-learn>=1.4",
+    "pydantic>=2.5",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+osm = ["osmnx>=2.0"]
+ui = ["fastapi>=0.115", "uvicorn>=0.30"]
+dev = ["pytest>=8.0", "httpx>=0.27"]
+
+[project.scripts]
+sensingbee-ui = "sensingbee.api.app:run_server"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"sensingbee.ui" = ["static/*", "static/**/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
