@@ -1,148 +1,148 @@
-# SensingBee v2
+# SensingBee
 
-**Uncertainty-aware spatial interpolation of urban IoT sensor networks with Machine Learning, Geostatistics, and Geohunter KDE geographic density layers.**
-
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](#requisitos)
+[![Live Dashboard](https://img.shields.io/badge/Live%20Dashboard-adaj.github.io%2Fsensingbee-0f766e?style=for-the-badge)](https://adaj.github.io/sensingbee/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](#passo-a-passo-como-usar-e-rodar-a-ui-interativa)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
 
-SensingBee transforma leituras esparsas de sensores urbanos (como qualidade do ar e microclima do [Newcastle Urban Observatory](https://newcastle.urbanobservatory.ac.uk/)) em **superfícies contínuas com incerteza calibrada**, **avaliação espacial sem vazamento de dados (*zero data leakage*)**, **teste de controle de mapa falso (*spatial placebo*)** para camadas geográficas do OpenStreetMap, e **recomendações de onde instalar novos sensores**.
+**Transforme leituras esparsas de sensores urbanos em mapas contínuos de qualidade do ar e microclima — com margem de erro calibrada, validação espacial sem vazamento de dados e recomendações de onde instalar novos sensores.** Usando dados abertos do OpenStreetMap e um teste automático de mapa deslocado (placebo), o SensingBee comprova quando o contexto da cidade realmente melhora as previsões em bairros sem sensores.
 
-![SensingBee 3D Unified Grid Stack](docs/images/pipeline_3d_layers.png)
+> **Experimente agora no navegador (sem instalar nada):** acesse o dashboard interativo em **[https://adaj.github.io/sensingbee/](https://adaj.github.io/sensingbee/)**.
 
-> **Guia Técnico Ilustrado (com diagramas e visões 3D):** leia [`docs/GUIDE.md`](docs/GUIDE.md) para entender em detalhes a metodologia, a formulação de densidade KDE em pontos/km², o teste de mapa falso, o protocolo anti-leakage e o cálculo de incerteza/AoA.
+![Como o SensingBee transforma poucos sensores em um mapa completo da cidade](docs/images/how_it_works_overview.png)
+
+> **Guia Ilustrado Completo (com visões 3D e explicação passo a passo):** leia [`docs/GUIDE.md`](docs/GUIDE.md) para ver como as 4 camadas se alinham no grid da cidade, como funciona o teste do mapa deslocado (placebo), por que a validação aleatória engana e todos os detalhes matemáticos e técnicos.
+
+---
+
+## Como o SensingBee Funciona em 4 Passos
+
+1. **Sensores esparsos na cidade:** parte de medições reais de redes IoT urbanas (como os 38 sensores de qualidade do ar e microclima do [Newcastle Urban Observatory](https://newcastle.urbanobservatory.ac.uk/)), projetando tudo automaticamente para coordenadas métricas em metros.
+2. **Contexto contínuo do mapa urbano:** transforma vias e locais relevantes do OpenStreetMap (com margem externa além da borda da cidade) em mapas suaves de densidade urbana (pontos/km²) — e executa o **Teste do Mapa Deslocado (placebo)** para provar que o ganho vem da geografia real e não de memorização.
+3. **Interpolação testada em bairros escondidos:** compara 5 modelos espaciais escondendo sensores e bairros inteiros durante o teste (zero vazamento de dados), combinando aprendizado de máquina e geoestatística.
+4. **Confiança e expansão da rede:** calcula a faixa de confiança calibrada de 90%, destaca zonas onde o modelo está extrapolando (*Area of Applicability — AoA*) e sugere passo a passo os **5 melhores locais para novos sensores**.
 
 ---
 
 ## Principais Recursos
 
-- **Projeção métrica automática (UTM):** converte automaticamente coordenadas `EPSG:4326` para a zona UTM local em metros antes de calcular distâncias, grids, variogramas ou kernels.
-- **5 modelos espaciais unificados:** `IDW`, `Ordinary Kriging` (variograma empírico + ajuste esférico/exponencial), `RFSI` (*Random Forest Spatial Interpolation*), `HistGradientBoosting` e **`Regression-Kriging`** (tendência ML + Krigagem nos resíduos).
-- **Motor Geohunter KDE (`sensingbee.kde`):**
-  - Intensidade KDE real em **pontos/km²** (vetorizada com `cKDTree`, não normalizada para soma 1);
-  - **Margem de borda obrigatória** (`margin_m >= 3.5 × h_max`) nos POIs do OpenStreetMap;
-  - **Nested Spatial CV** para selecionar a largura do kernel ($h \in \{100, 300, 1000\}$ m) estritamente nos sensores de treino;
-  - **Controle de Mapa Falso (*Spatial Placebo*)** (`rotate_shift` e `toroidal_shift`) comparando `Sem geografia` vs. `Contagem por célula` vs. `KDE real (pts/km²)` vs. `Mapa Falso`.
-- **Validação rigorosa anti-leakage:** `Leave-One-Sensor-Out (LOSO)` e `Spatial Block CV` (com ablação automática contra `Random K-Fold` e cálculo de **Moran's I** nos resíduos).
-- **Incerteza calibrada & Expansão de rede:** intervalos de predição por *Split Conformal Prediction*, máscara de *Area of Applicability (AoA)* e recomendação gulosa de novos pontos para sensores.
-- **Interface Web Científica (UI Interativa):** dashboard 100% offline (FastAPI + HTML5 Canvas) para subir dados, auditar qualidade, explorar mapas interativos e exportar GeoJSON para QGIS.
+- **Projeção métrica automática (UTM):** converte coordenadas `EPSG:4326` para a zona UTM local em metros antes de gerar grids, distâncias, variogramas ou superfícies de densidade.
+- **5 modelos espaciais unificados (`sensingbee.models`):** `IDW`, `Ordinary Kriging`, `RFSI` (*Random Forest Spatial Interpolation*), `HistGB Spatial` (*HistGradientBoosting*) e **`Regression Kriging`** (tendência de aprendizado de máquina + Krigagem nos resíduos).
+- **Densidade urbana do OpenStreetMap + Teste de Placebo (`sensingbee.kde`):**
+  - Intensidade contínua em **pontos/km²** com **margem externa obrigatória** além do limite da cidade;
+  - Escolha automática do raio de suavização (`100 m`, `300 m`, `1000 m`) estritamente nos sensores de treino (*Nested Spatial CV*);
+  - Comparação automática entre **densidade suave real**, **contagem simples por quadrado**, **mapa deslocado (placebo)** e **sem mapa** (em Newcastle, o mapa real reduz o erro em ~43% frente ao placebo).
+- **Validação espacial anti-leakage (`sensingbee.evaluation`):** `Spatial Block CV` e `LOSO` (*Leave-One-Sensor-Out*) com comparação automática contra `Random K-Fold` e diagnóstico de correlação espacial nos resíduos (**Moran's I**).
+- **Incerteza calibrada & expansão inteligente (`sensingbee.uncertainty`, `sensingbee.placement`):** intervalos conformais (*Split Conformal Prediction*), máscara de confiabilidade (*AoA*) e seleção gulosa dos próximos locais para sensores com espaçamento mínimo garantido.
+- **Dashboard Web Map-First:** interface interativa 100% offline/estática no navegador ou conectada a backend local FastAPI, com exportação direta de GeoJSON para **QGIS**.
 
 ---
 
-## Passo a Passo: Como Rodar a UI Interativa Localmente
+## Passo a Passo: Como Usar e Rodar a UI Interativa
 
-### 1. Pré-requisitos
-- **Python 3.11+** (recomendado ambiente Conda ou `venv`).
-- Git (para clonar o repositório).
+Você pode explorar o SensingBee **instantaneamente no navegador** (sem instalar nada) ou **rodar o servidor local** para subir seus próprios arquivos CSV/GeoJSON e treinar modelos sob demanda.
 
-### 2. Clonar o repositório e trocar para o branch `refactor/v2-core-and-ui`
+### Opção A — Acesso Instantâneo no Navegador (Static Demo, zero instalação)
 
+Abra **[https://adaj.github.io/sensingbee/](https://adaj.github.io/sensingbee/)**.
+
+O dashboard abre imediatamente em modo **`Static Demo`** com cenários pré-computados de **Newcastle upon Tyne** (`NO2`, `PM2.5`, `Temperature`, `Humidity` × estratégias espaciais e testes de placebo), mantendo toda a exploração interativa do mapa, abas de relatório e exportação de GeoJSON funcionando direto no navegador.
+
+### Opção B — Rodar Localmente (Live API com FastAPI)
+
+**1. Pré-requisitos:** Python **3.11+** e Git.
+
+**2. Clonar o repositório e instalar as dependências:**
 ```bash
 git clone https://github.com/adaj/sensingbee.git
 cd sensingbee
-git checkout refactor/v2-core-and-ui
-```
 
-### 3. Criar ambiente e instalar as dependências
-
-Com `venv` + `pip`:
-```bash
 python3 -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e ".[ui,osm,dev]"
 ```
 
-> **Se você já tem Conda com `numpy`, `scipy`, `pandas`, `geopandas`, `shapely`, `scikit-learn`, `pydantic`, `fastapi` e `uvicorn` instalados**, nem precisa reinstalar nada — pode rodar direto usando `PYTHONPATH=src` (passo 4B abaixo).
+> **Já usa Conda?** Se o seu ambiente já possui `numpy`, `scipy`, `pandas`, `geopandas`, `shapely`, `scikit-learn`, `pydantic`, `fastapi` e `uvicorn`, você pode rodar direto do código-fonte com `PYTHONPATH=src` sem reinstalar nada.
 
-### 4. Iniciar o servidor da UI
-
-**Opção 4A — Se instalou via `pip install -e ".[ui]"`:**
+**3. Iniciar o servidor local:**
 ```bash
+# Se instalou via pip install -e ".[ui]"
 sensingbee-ui
-```
 
-**Opção 4B — Rodando direto do código-fonte (sem precisar instalar o pacote):**
-```bash
+# Ou direto do código-fonte (sem instalar o pacote)
 PYTHONPATH=src python3 -m sensingbee.api.app
 ```
+*(Para trocar host/porta: `SENSINGBEE_HOST=127.0.0.1 SENSINGBEE_PORT=8080 PYTHONPATH=src python3 -m sensingbee.api.app`.)*
 
-*(Para mudar a porta ou host: `SENSINGBEE_HOST=127.0.0.1 SENSINGBEE_PORT=8080 PYTHONPATH=src python3 -m sensingbee.api.app`.)*
-
-### 5. Abrir no navegador e explorar a interface
-
-Acesse **[http://127.0.0.1:8000](http://127.0.0.1:8000)**.
-
-Ao abrir, a UI já carrega automaticamente o benchmark de **Newcastle upon Tyne** (`newcastle-demo`, 38 sensores, `EPSG:32630`) e executa a primeira interpolação. A partir daí, você pode:
-
-1. **Inspecionar a Qualidade dos Dados (barra lateral esquerda → *Data Diagnostics*):**
-   - Conferir número de sensores, CRS métrico automático (`EPSG:32630`), espaçamento mediano entre sensores, leituras suspeitas e outliers detectados.
-2. **Subir seus próprios dados (botão *Upload Dataset* no topo):**
-   - Aceita `samples.csv` (colunas `Variable, Sensor Name, Timestamp, Value`), `sensors.csv` (ou `sensors.geojson`) e opcionalmente `city.geojson` (se omitido, gera automaticamente o polígono de contorno com margem).
-3. **Configurar o Experimento (barra lateral esquerda → *Experiment Configuration*):**
-   - Escolher variável (`NO2`, `PM2.5`, `Temperature`, `Humidity`), modelos (`IDW`, `Ordinary Kriging`, `RFSI`, `HistGB`, `Regression-Kriging`), estratégia de CV (`LOSO`, `Spatial Block`, `Random K-Fold`) e resolução do grid em metros.
-   - Na seção **Geohunter Geography & KDE**, alternar entre `KDE Density (points/km²)`, `Cell Count (sjoin)`, `Fake Map Control (Placebo)` e `No Geography`, definir os *bandwidths* candidatos (ex.: `100, 300, 1000` m) e manter ligado **Nested Spatial CV** e **Run Geo Ablation**.
-   - Ativar opcionalmente **Sparsity Stress-Test** (simula remoção progressiva de sensores: 100% → 75% → 50% → 25%).
-4. **Explorar o Mapa Interativo (painel central):**
-   - Usar a rodinha do mouse para **zoom**, arrastar para **pan** e passar o cursor sobre qualquer célula ou sensor para ver predição, IC 90%, AoA e densidade KDE exata.
-   - Alternar entre as 4 camadas principais:
-     - **Predicted Surface** (superfície interpolada)
-     - **Uncertainty Width (CI)** (largura do intervalo conformal)
-     - **Area of Applicability (AoA)** (hachura regiões marginais não confiáveis)
-     - **KDE Density (pts/km²)** (densidade geográfica de cada categoria OSM no mesmo grid)
-   - Ligar/desligar sobreposições de **Sensores**, **Máscara AoA**, **Novos Sensores Recomendados (#1–#5)** e **Polígono da Cidade**.
-5. **Analisar Resultados Científicos (abas abaixo do mapa):**
-   - **Model Benchmark:** RMSE, MAE, $R^2$, viés, Moran's I dos resíduos, PICP, MPIW e alerta automático comparando **Spatial CV vs. Random K-Fold (Data Leakage)**.
-   - **Geo Ablation (Geohunter Control):** veredito visual verificando se o **KDE real** superou tanto **Sem Geografia** quanto o **Mapa Falso (Placebo)** (com média ± desvio-padrão das réplicas).
-   - **Feature Importance**, **Sparsity Curve** e **Sensor Placement** (clicar numa linha destaca o ponto recomendado no mapa).
-6. **Exportar Resultados (botões no cabeçalho):**
-   - **Export GeoJSON:** baixa um `FeatureCollection` RFC 7946 contendo células do grid (predição, incerteza, AoA e `kde_<cat>_km2`), sensores e locais sugeridos — pronto para abrir no **QGIS**.
-   - **Export JSON / Spec:** salva o resultado completo + especificação reproduzível do experimento.
+**4. Abrir no navegador:** acesse **[http://127.0.0.1:8000](http://127.0.0.1:8000)** (modo **`Live API`**).
+*(Você também pode usar a página hospedada em `https://adaj.github.io/sensingbee/`, clicar em **`Static Demo`** no canto superior direito e informar `http://127.0.0.1:8000` para conectar ao seu servidor local.)*
 
 ---
 
-## Publicar o Dashboard no GitHub Pages (`https://adaj.github.io/sensingbee/`)
+### Tour pela Interface Map-First
 
-O dashboard funciona em **Modo Híbrido**:
-- **No GitHub Pages (estático, grátis e instantâneo):** carrega automaticamente um pacote pré-computado de Newcastle (`NO2`, `PM2.5`, `Temperature`, `Humidity` × `Spatial Block` / `LOSO` × `KDE` / `Cell Count` / `Fake Map` / `No Geography`) com mapa interativo, camadas KDE/Incerteza/AoA, ablação de mapa falso e exportação GeoJSON no navegador.
-- **Conexão opcional a um backend ao vivo:** basta clicar no botão **`Static Demo`** no topo do dashboard e informar a URL de um servidor FastAPI local (`http://127.0.0.1:8000`) ou hospedado (ex.: Hugging Face Spaces) para liberar upload de CSVs próprios e re-treino sob demanda.
+Ao abrir o SensingBee, o mapa ocupa toda a largura da tela sem painéis fixos disputando espaço:
 
-### Como habilitar no próprio repositório `adaj/sensingbee` (3 cliques)
-O GitHub serve automaticamente qualquer *Project Site* habilitado em `adaj/sensingbee` na URL **`https://adaj.github.io/sensingbee/`** — **sem precisar copiar arquivos para `adaj/adaj.github.io`**:
+1. **Barra superior minimalista (52 px):**
+   - **Esquerda — Seletor rápido de Dataset / Variável:** alterne em 1 clique entre `NO2`, `PM2.5`, `Temperature` e `Humidity` (ou entre datasets carregados) para atualizar o mapa imediatamente.
+   - **Direita — Ações sob demanda:**
+     - **`Configure`**: abre a gaveta lateral para ajustar modelos, validação, contexto urbano e parâmetros do grid.
+     - **`Data`**: abre a gaveta lateral na aba **`Data Quality`** para inspecionar diagnósticos da rede ou subir novos dados.
+     - **`Export ▾`**: baixa **`Download GeoJSON`** (células do grid, resíduos, sensores e locais sugeridos prontos para **QGIS**) ou **`Download Spec / JSON`** (especificação reproduzível + resultado completo).
+     - **`Static Demo` / `Live API`**: mostra o modo atual e permite conectar/desconectar um servidor FastAPI.
+2. **Faixa editorial de resumo (1 linha):** logo abaixo do cabeçalho, apresenta em uma frase o melhor modelo, o desempenho em validação espacial, o resultado do teste do mapa real vs. placebo e eventuais alertas de qualidade.
+3. **Palco principal do mapa em largura total:**
+   - **Seletor de superfície (canto superior esquerdo):** alterne entre **`Interpolation`** (mapa previsto), **`Uncertainty`** (largura da faixa de confiança), **`Reliability`** (confiabilidade / AoA) e **`Urban KDE`** (densidade urbana do OpenStreetMap, abrindo o seletor de categoria ao lado).
+   - **Estilo de renderização e sobreposições (canto superior direito):**
+     - Alternância **`Contour | Grid`** (contornos suaves preenchidos recortados no limite da cidade ou células discretas do grid);
+     - Menu **`Layers ▾`** para ligar/desligar **`Isolines`**, **`Sensors`**, **`AoA Mask`**, **`New Sensors`** e **`City Boundary`**;
+     - Controles de zoom (**`+`**, **`−`** e centralizar).
+   - **Interação direta:** use a rolagem do mouse para zoom, arraste para navegar e passe o cursor sobre qualquer ponto para ver valor estimado, faixa de 90%, confiabilidade e densidade urbana.
+4. **Gaveta lateral deslizante (Slide-Over Drawer — fechada por padrão):**
+   - **Aba `Configure`:** escolha o `Timestamp`, os modelos (`IDW`, `Ordinary Kriging`, `RFSI`, `HistGB Spatial`, `Regression Kriging`), a estratégia de validação (`Spatial Block CV`, `LOSO (Spatial)`, `Random K-Fold (Ablation)`), o modo geográfico (`KDE Density (points/km²)`, `Cell Count (sjoin)`, `Fake Map Control (Placebo)`, `No Geography`), `Bandwidths (m)`, resolução do grid (`Grid Res. (m)`), nível de confiança (`Confidence (%)`), quantidade de **`New Sensors`** e clique em **`Run Experiment`**.
+   - **Aba `Data Quality`:** clique em **`Upload CSV / GeoJSON`** (requer **`Live API`**; aceita `samples.csv`, `sensors.csv`/`sensors.geojson` e `city.geojson` opcional) ou **`Reset Newcastle Demo`**, e audite métricas como número de sensores, espaçamento mediano, maior lacuna (`Max Gap`), leituras suspeitas e outliers.
+5. **Relatório científico em 3 abas abaixo do mapa:**
+   - **`Geography Check`** *(aba padrão)*: veredito claro mostrando se a densidade real do mapa superou o **mapa deslocado (placebo)** e o modo sem mapa, lado a lado com as principais variáveis explicativas (*Top Feature Drivers*).
+   - **`Model Benchmark`**: tabela comparativa de RMSE, MAE, $R^2$, Moran's I, cobertura real (**PICP**), largura média (**MPIW**) e tempo de execução — com nota automática caso `Random K-Fold` apresente vazamento espacial relevante.
+   - **`Sensor Expansion`**: tabela ranqueada dos melhores locais para novos sensores (clicar em qualquer linha centraliza e destaca o pino no mapa) lado a lado com a curva de degradação por escassez de sensores (*Sparsity Degradation Curve*).
 
-1. Abra **[https://github.com/adaj/sensingbee/settings/pages](https://github.com/adaj/sensingbee/settings/pages)**.
-2. Em **Build and deployment → Source**, selecione **`GitHub Actions`**.
-3. O workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) já está pronto!
-   - Se quiser publicar **antes de fazer merge em `master`**, vá em **Settings → Environments → `github-pages` → Deployment branches and tags** e adicione `refactor/v2-core-and-ui` (ou selecione *All branches*), depois rode o workflow em **Actions → Deploy SensingBee Dashboard to GitHub Pages → Run workflow**.
-   - Após o merge em `master`, todo `git push` atualiza `https://adaj.github.io/sensingbee/` automaticamente.
+---
 
-Para gerar e testar o bundle estático localmente antes de subir:
+## Publicação no GitHub Pages
+
+O workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) gera e publica automaticamente a versão estática do dashboard em **`https://adaj.github.io/sensingbee/`** (basta manter **Settings → Pages → Source: `GitHub Actions`** ativo no repositório).
+
+Para gerar e testar o pacote estático localmente:
 ```bash
 PYTHONPATH=src python3 scripts/build_static_site.py --out site
 python3 -m http.server 8080 --directory site
-# Abra http://127.0.0.1:8080 (iniciará em modo "Static Demo")
+# Abra http://127.0.0.1:8080
 ```
 
 ---
 
-## Jupyter Notebook: Ingestão Real (UO API + OpenStreetMap) e `GeoDataFrame` Unificado
+## Jupyter Notebook: Dados Reais (UO API + OpenStreetMap) e `GeoDataFrame` Unificado
 
-Para baixar dados reais da **API do Newcastle Urban Observatory** + **POIs do OpenStreetMap** com margem de borda e inspecionar o **`GeoDataFrame` unificado** (mesmas células do grid contendo variáveis de sensores interpoladas + densidades KDE em pontos/km²):
+Para baixar dados reais da **API do Newcastle Urban Observatory** e pontos/vias do **OpenStreetMap** (com margem de borda) e inspecionar o **`GeoDataFrame` unificado** combinando variáveis interpoladas + densidades urbanas no mesmo grid:
 
 ```bash
 jupyter notebook notebooks/01_newcastle_uo_osm_ingestion.ipynb
 ```
 
-Veja o notebook em [`notebooks/01_newcastle_uo_osm_ingestion.ipynb`](notebooks/01_newcastle_uo_osm_ingestion.ipynb) — ele inclui cache local em `data/newcastle_real/`, fallback automático se estiver offline e exportação em `.gpkg` e `.geojson`.
+O notebook [`notebooks/01_newcastle_uo_osm_ingestion.ipynb`](notebooks/01_newcastle_uo_osm_ingestion.ipynb) inclui cache local em `data/newcastle_real/`, fallback automático caso esteja offline e exportação em `.gpkg` e `.geojson`.
 
 ---
 
 ## Experimentos Reprodutíveis & Testes
 
 ```bash
-# Rodar toda a suíte de testes (55 testes: anti-leakage por perturbação, KDE pts/km², mapa falso, CRS, API & UI)
+# Rodar toda a suíte de testes (57 testes: anti-leakage por perturbação, KDE pts/km², placebo, CRS, API, UI e site estático)
 PYTHONPATH=src pytest -v
 
-# Executar estudo completo de Newcastle (RQ1 Geo Ablation, RQ2 Sparsity, RQ3 Leakage) gerando CSVs e tabelas LaTeX
+# Executar o estudo reproduzível completo de Newcastle (RQ1 Ablação Geográfica, RQ2 Escassez, RQ3 Vazamento)
 PYTHONPATH=src python3 scripts/run_newcastle_study.py --out outputs/newcastle_study
+
+# Regenerar as 4 figuras ilustrativas em docs/images/
+MPLCONFIGDIR=/tmp/mpl_sensingbee PYTHONPATH=src python3 scripts/generate_guide_figures.py
 ```
 
 ---
@@ -154,18 +154,19 @@ sensingbee/
 ├── pyproject.toml
 ├── README.md
 ├── docs/
-│   ├── GUIDE.md                       # Guia ilustrado completo (diagramas + visões 3D)
+│   ├── GUIDE.md                       # Guia ilustrado completo (visão em 4 passos + visões 3D + detalhes técnicos)
 │   ├── architecture_contract.md       # Contratos técnicos Core / API / UI / QA
-│   └── images/                        # Ilustrações 3D geradas a partir do pipeline
+│   └── images/                        # 4 figuras (visão geral 2D + 3 visões 3D geradas do pipeline real)
 ├── notebooks/
 │   └── 01_newcastle_uo_osm_ingestion.ipynb  # Ingestão UO API + OSM + GeoDataFrame unificado
 ├── scripts/
-│   ├── run_newcastle_study.py         # Runner reproduzível das RQs (JSON/CSV/LaTeX)
-│   └── generate_guide_figures.py      # Gerador das ilustrações 3D
+│   ├── build_static_site.py           # Gerador do bundle estático para GitHub Pages
+│   ├── generate_guide_figures.py      # Gerador das 4 figuras do guia e do README
+│   └── run_newcastle_study.py         # Runner reproduzível das RQs (JSON/CSV/LaTeX)
 ├── src/sensingbee/
 │   ├── schemas.py                     # Contratos Pydantic compartilhados
 │   ├── geo.py                         # Auto-UTM e grid métrico
-│   ├── kde.py                         # Motor Geohunter KDE (pts/km²), margem de borda & Mapa Falso
+│   ├── kde.py                         # Densidade urbana KDE (pts/km²), margem de borda & Mapa Deslocado (Placebo)
 │   ├── dataset.py                     # SensorDataset, QA, loaders UO/CSV/GeoJSON e demo Newcastle
 │   ├── features.py                    # cKDTree vetorizado anti-leakage (IDW, kNN, RFSI, cross-sensor)
 │   ├── models.py                      # IDW, Ordinary Kriging, RFSI, HistGB, Regression-Kriging
@@ -174,13 +175,14 @@ sensingbee/
 │   ├── placement.py                   # Recomendação de novos sensores guiada por incerteza
 │   ├── pipeline.py                    # Orquestração de experimentos reproduzíveis
 │   ├── api/                           # Backend FastAPI + exportação GeoJSON
-│   └── ui/static/                     # Dashboard web interativo (100% offline)
-└── tests/                             # 55 testes científicos e E2E (pytest)
+│   └── ui/static/                     # Dashboard web map-first (100% offline / modo híbrido)
+└── tests/                             # 57 testes científicos e E2E (pytest)
 ```
 
 ---
 
 ## Referências & Licença
 
-- **Geohunter:** Araujo, A., Valle, J. M., & Cacho, N. (2020). *Geographic Feature Engineering with Points-of-Interest from OpenStreetMap*. KDIR 2020, pp. 116–123.
+- **Representação contínua de densidade urbana com OpenStreetMap (*Geohunter*):** Araujo, A., Valle, J. M., & Cacho, N. (2020). *Geographic Feature Engineering with Points-of-Interest from OpenStreetMap*. Proceedings of KDIR 2020, pp. 116–123.
+- **Domínio de aplicabilidade espacial (*Area of Applicability — AoA*):** Meyer, H., & Pebesma, E. (2021). *Predicting into unknown space? Estimating the area of applicability of spatial prediction models*. Methods in Ecology and Evolution, 12(9), 1620–1633.
 - **Autor:** [Adelson de Araujo](https://adaj.github.io) · Licença MIT ([LICENSE.md](LICENSE.md)).
