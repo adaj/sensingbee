@@ -158,6 +158,108 @@ function medianPositiveStep(sortedVals) {
   return diffs[Math.floor(diffs.length * 0.25)];
 }
 
+function computeNiceLevels(vmin, vmax, targetCount = 9) {
+  const span = vmax - vmin;
+  if (!Number.isFinite(span) || span <= 1e-9) return [];
+  const rawStep = span / targetCount;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  let niceNorm = 1;
+  if (norm >= 7.5) niceNorm = 10;
+  else if (norm >= 3.5) niceNorm = 5;
+  else if (norm >= 1.5) niceNorm = 2;
+  const step = niceNorm * mag;
+  const start = Math.ceil((vmin + step * 0.15) / step) * step;
+  const levels = [];
+  for (let lv = start; lv < vmax - step * 0.15; lv += step) {
+    levels.push(Number(lv.toPrecision(6)));
+    if (levels.length > 24) break;
+  }
+  return levels;
+}
+
+function formatContourLabel(val) {
+  const abs = Math.abs(val);
+  if (abs >= 100 || Math.abs(val - Math.round(val)) < 1e-6) return String(Math.round(val));
+  if (abs >= 10) return val.toFixed(1).replace(/\.0$/, "");
+  return val.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+// Standard Marching Squares segment table: edges 0=bottom, 1=right, 2=top, 3=left
+const MS_TABLE = {
+  1: [[3, 0]],
+  2: [[0, 1]],
+  3: [[3, 1]],
+  4: [[1, 2]],
+  6: [[0, 2]],
+  7: [[3, 2]],
+  8: [[2, 3]],
+  9: [[2, 0]],
+  11: [[2, 1]],
+  12: [[1, 3]],
+  13: [[1, 0]],
+  14: [[0, 3]],
+};
+
+function extractMarchingSquares(field, rx, ry, xMin, yMin, dx, dy, level) {
+  const segs = [];
+  const interp = (a, b) => {
+    const denom = b - a;
+    if (Math.abs(denom) < 1e-12) return 0.5;
+    return Math.max(0, Math.min(1, (level - a) / denom));
+  };
+
+  for (let j = 0; j < ry - 1; j++) {
+    const row0 = j * rx;
+    const row1 = (j + 1) * rx;
+    const y0 = yMin + j * dy;
+    const y1 = y0 + dy;
+    for (let i = 0; i < rx - 1; i++) {
+      const v00 = field[row0 + i];
+      const v10 = field[row0 + i + 1];
+      const v11 = field[row1 + i + 1];
+      const v01 = field[row1 + i];
+      if (!Number.isFinite(v00) || !Number.isFinite(v10) || !Number.isFinite(v11) || !Number.isFinite(v01)) {
+        continue;
+      }
+      const code =
+        (v00 >= level ? 1 : 0) |
+        (v10 >= level ? 2 : 0) |
+        (v11 >= level ? 4 : 0) |
+        (v01 >= level ? 8 : 0);
+      if (code === 0 || code === 15) continue;
+
+      const x0 = xMin + i * dx;
+      const x1 = x0 + dx;
+      const edgePt = (edge) => {
+        if (edge === 0) return [x0 + interp(v00, v10) * dx, y0];
+        if (edge === 1) return [x1, y0 + interp(v10, v11) * dy];
+        if (edge === 2) return [x0 + interp(v01, v11) * dx, y1];
+        return [x0, y0 + interp(v00, v01) * dy];
+      };
+
+      let pairs;
+      if (code === 5) {
+        const avg = 0.25 * (v00 + v10 + v11 + v01);
+        pairs = avg >= level ? [[3, 2], [0, 1]] : [[3, 0], [1, 2]];
+      } else if (code === 10) {
+        const avg = 0.25 * (v00 + v10 + v11 + v01);
+        pairs = avg >= level ? [[3, 0], [1, 2]] : [[3, 2], [0, 1]];
+      } else {
+        pairs = MS_TABLE[code];
+      }
+      if (!pairs) continue;
+
+      for (const [eA, eB] of pairs) {
+        const pA = edgePt(eA);
+        const pB = edgePt(eB);
+        segs.push([pA[0], pA[1], pB[0], pB[1]]);
+      }
+    }
+  }
+  return segs;
+}
+
 export class SpatialMapRenderer {
   constructor(options) {
     this.canvas = options.canvas;
@@ -178,15 +280,19 @@ export class SpatialMapRenderer {
     this.result = null;
 
     this.layer = "prediction"; // 'prediction' | 'uncertainty' | 'aoa' | 'kde'
+    this.renderStyle = "contour"; // 'contour' (filled contourf) | 'grid' (discrete cells)
     this.kdeLayerNames = [];
     this.gridKdeLayers = {};
     this.activeKdeLayer = null;
     this.overlays = {
+      contours: true,
       sensors: true,
       aoaMask: true,
       recommended: true,
       boundary: true,
     };
+    this._contourCacheKey = null;
+    this._contourCache = null;
 
     // Projection origin & bounds in local meters
     this.originLon = 0;
@@ -368,6 +474,8 @@ export class SpatialMapRenderer {
     this.hoveredItem = null;
     this.highlightedRecRank = null;
     this.tooltipEl.hidden = true;
+    this._contourCacheKey = null;
+    this._contourCache = null;
 
     if (!result) {
       this.projectedCells = [];
@@ -580,6 +688,7 @@ export class SpatialMapRenderer {
 
   setKdeLayer(layerName) {
     this.activeKdeLayer = layerName || null;
+    this._contourCacheKey = null;
     this._recomputeKdeStats();
     if (this.layer === "kde") {
       this._updateLegend();
@@ -589,7 +698,13 @@ export class SpatialMapRenderer {
 
   setLayer(layerName) {
     this.layer = layerName;
+    this._contourCacheKey = null;
     this._updateLegend();
+    this.render();
+  }
+
+  setRenderStyle(styleName) {
+    this.renderStyle = styleName === "grid" ? "grid" : "contour";
     this.render();
   }
 
@@ -798,6 +913,280 @@ export class SpatialMapRenderer {
     ctx.restore();
   }
 
+  _clipToCityPolygons(ctx) {
+    if (!this.projectedPolygons.length) return false;
+    ctx.beginPath();
+    for (const poly of this.projectedPolygons) {
+      for (const ring of poly) {
+        for (let i = 0; i < ring.length; i++) {
+          const { sx, sy } = this.worldToScreen(ring[i].x, ring[i].y);
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+      }
+    }
+    ctx.clip("evenodd");
+    return true;
+  }
+
+  _cellScalar(cell) {
+    if (this.layer === "prediction") return cell.prediction;
+    if (this.layer === "uncertainty") return cell.interval_width;
+    if (this.layer === "kde") return this._getCellKdeValue(cell);
+    return cell.di_score;
+  }
+
+  _layerValueRange() {
+    if (this.layer === "prediction") return [this.stats.predMin, this.stats.predMax];
+    if (this.layer === "uncertainty") return [this.stats.uncMin, this.stats.uncMax];
+    if (this.layer === "kde") return [this.stats.kdeMin, this.stats.kdeMax];
+    return [this.stats.diMin, this.stats.diMax];
+  }
+
+  _layerRgbForValue(val, vmin, vmax) {
+    const span = Math.max(1e-9, vmax - vmin);
+    const t = Math.max(0, Math.min(1, (val - vmin) / span));
+    if (this.layer === "prediction") return sampleLut(VIRIDIS_LUT, t);
+    if (this.layer === "uncertainty") return sampleLut(PLASMA_LUT, t);
+    if (this.layer === "kde") return sampleLut(KDE_LUT, t);
+    return sampleAoaColor(val, this.stats.aoaThreshold, this.stats.diMax);
+  }
+
+  _ensureContourCache() {
+    const key = `${this.result?.experiment_id || "none"}|${this.layer}|${this.activeKdeLayer || ""}`;
+    if (this._contourCacheKey === key && this._contourCache) {
+      return this._contourCache;
+    }
+    if (!this.projectedCells || this.projectedCells.length < 4) {
+      this._contourCacheKey = key;
+      this._contourCache = null;
+      return null;
+    }
+
+    let minWx = Infinity;
+    let maxWx = -Infinity;
+    let minWy = Infinity;
+    let maxWy = -Infinity;
+    for (const c of this.projectedCells) {
+      if (c.wx < minWx) minWx = c.wx;
+      if (c.wx > maxWx) maxWx = c.wx;
+      if (c.wy < minWy) minWy = c.wy;
+      if (c.wy > maxWy) maxWy = c.wy;
+    }
+    const stepX = Math.max(10, this.cellSizeX);
+    const stepY = Math.max(10, this.cellSizeY);
+    const nx = Math.max(2, Math.min(120, Math.round((maxWx - minWx) / stepX) + 1));
+    const ny = Math.max(2, Math.min(120, Math.round((maxWy - minWy) / stepY) + 1));
+
+    const base = new Float64Array(nx * ny).fill(NaN);
+    const counts = new Uint16Array(nx * ny);
+    for (const c of this.projectedCells) {
+      const val = this._cellScalar(c);
+      if (val === null || val === undefined || !Number.isFinite(val)) continue;
+      const ix = Math.max(0, Math.min(nx - 1, Math.round((c.wx - minWx) / stepX)));
+      const iy = Math.max(0, Math.min(ny - 1, Math.round((c.wy - minWy) / stepY)));
+      const idx = iy * nx + ix;
+      if (counts[idx] === 0) {
+        base[idx] = val;
+      } else {
+        base[idx] = (base[idx] * counts[idx] + val) / (counts[idx] + 1);
+      }
+      counts[idx] += 1;
+    }
+
+    // Pad 3 rings outward from valid cells so clipping to the exact city polygon has smooth edges
+    let padded = Float64Array.from(base);
+    for (let pass = 0; pass < 3; pass++) {
+      const next = Float64Array.from(padded);
+      for (let iy = 0; iy < ny; iy++) {
+        for (let ix = 0; ix < nx; ix++) {
+          const idx = iy * nx + ix;
+          if (Number.isFinite(padded[idx])) continue;
+          let sum = 0;
+          let wsum = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const jx = ix + dx;
+              const jy = iy + dy;
+              if (jx < 0 || jx >= nx || jy < 0 || jy >= ny) continue;
+              const nv = padded[jy * nx + jx];
+              if (Number.isFinite(nv)) {
+                const w = dx === 0 || dy === 0 ? 1.0 : 0.5;
+                sum += nv * w;
+                wsum += w;
+              }
+            }
+          }
+          if (wsum > 0) next[idx] = sum / wsum;
+        }
+      }
+      padded = next;
+    }
+
+    // Upsample smoothly via bilinear interpolation
+    const sub = Math.max(3, Math.min(8, Math.round(140 / Math.max(nx, ny))));
+    const rx = (nx - 1) * sub + 1;
+    const ry = (ny - 1) * sub + 1;
+    const dxFine = (nx > 1 ? (maxWx - minWx) / (rx - 1) : stepX);
+    const dyFine = (ny > 1 ? (maxWy - minWy) / (ry - 1) : stepY);
+    const field = new Float64Array(rx * ry).fill(NaN);
+
+    for (let j = 0; j < ry; j++) {
+      const fy = j / sub;
+      const y0 = Math.min(ny - 2, Math.floor(fy));
+      const ty = fy - y0;
+      for (let i = 0; i < rx; i++) {
+        const fx = i / sub;
+        const x0 = Math.min(nx - 2, Math.floor(fx));
+        const tx = fx - x0;
+        const v00 = padded[y0 * nx + x0];
+        const v10 = padded[y0 * nx + x0 + 1];
+        const v01 = padded[(y0 + 1) * nx + x0];
+        const v11 = padded[(y0 + 1) * nx + x0 + 1];
+        if (Number.isFinite(v00) && Number.isFinite(v10) && Number.isFinite(v01) && Number.isFinite(v11)) {
+          const top = v01 * (1 - tx) + v11 * tx;
+          const bot = v00 * (1 - tx) + v10 * tx;
+          field[j * rx + i] = bot * (1 - ty) + top * ty;
+        }
+      }
+    }
+
+    // Render stepped filled contour bands (classic contourf look) to offscreen canvas
+    const [vmin, vmax] = this._layerValueRange();
+    const span = Math.max(1e-9, vmax - vmin);
+    const nBands = 12;
+    const off = document.createElement("canvas");
+    off.width = rx;
+    off.height = ry;
+    const octx = off.getContext("2d");
+    const img = octx.createImageData(rx, ry);
+
+    for (let j = 0; j < ry; j++) {
+      const canvasY = ry - 1 - j; // flip Y for screen canvas coordinates
+      for (let i = 0; i < rx; i++) {
+        const val = field[j * rx + i];
+        if (!Number.isFinite(val)) continue;
+        const norm = Math.max(0, Math.min(1, (val - vmin) / span));
+        const steppedVal =
+          vmin + (Math.min(nBands - 1, Math.floor(norm * nBands)) / (nBands - 1)) * span;
+        const [r, g, b] = this._layerRgbForValue(steppedVal, vmin, vmax);
+        const pIdx = (canvasY * rx + i) * 4;
+        img.data[pIdx] = r;
+        img.data[pIdx + 1] = g;
+        img.data[pIdx + 2] = b;
+        img.data[pIdx + 3] = 232;
+      }
+    }
+    octx.putImageData(img, 0, 0);
+
+    // Extract Marching Squares isolines + well-spaced label anchors
+    const niceLevels = computeNiceLevels(vmin, vmax, 8);
+    const isolines = niceLevels.map((lv) => {
+      const segs = extractMarchingSquares(field, rx, ry, minWx, minWy, dxFine, dyFine, lv);
+      return { level: lv, label: formatContourLabel(lv), segs, isThreshold: false };
+    });
+
+    if (this.layer === "aoa" && Number.isFinite(this.stats.aoaThreshold)) {
+      const thrSegs = extractMarchingSquares(
+        field,
+        rx,
+        ry,
+        minWx,
+        minWy,
+        dxFine,
+        dyFine,
+        this.stats.aoaThreshold
+      );
+      if (thrSegs.length) {
+        isolines.push({
+          level: this.stats.aoaThreshold,
+          label: `AoA ${formatContourLabel(this.stats.aoaThreshold)}`,
+          segs: thrSegs,
+          isThreshold: true,
+        });
+      }
+    }
+
+    const cache = {
+      canvas: off,
+      minWx,
+      maxWx,
+      minWy,
+      maxWy,
+      isolines,
+    };
+    this._contourCacheKey = key;
+    this._contourCache = cache;
+    return cache;
+  }
+
+  _drawContourIsolines(ctx, cache) {
+    if (!cache || !cache.isolines.length) return;
+    ctx.save();
+    this._clipToCityPolygons(ctx);
+
+    const placedLabels = [];
+    const minLabelDistPx = 76;
+
+    for (const iso of cache.isolines) {
+      if (!iso.segs.length) continue;
+
+      ctx.beginPath();
+      for (const [x1, y1, x2, y2] of iso.segs) {
+        const p1 = this.worldToScreen(x1, y1);
+        const p2 = this.worldToScreen(x2, y2);
+        ctx.moveTo(p1.sx, p1.sy);
+        ctx.lineTo(p2.sx, p2.sy);
+      }
+
+      if (iso.isThreshold) {
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = "#b91c1c";
+        ctx.lineWidth = 2.0;
+      } else {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.42)";
+        ctx.lineWidth = 1.05;
+      }
+      ctx.stroke();
+
+      // Place up to 2 clean haloed inline labels per contour level
+      ctx.setLineDash([]);
+      ctx.font = iso.isThreshold
+        ? "700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace"
+        : "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      let placedForLevel = 0;
+      const stride = Math.max(1, Math.floor(iso.segs.length / 7));
+      for (let k = Math.floor(stride * 0.5); k < iso.segs.length && placedForLevel < 2; k += stride) {
+        const [x1, y1, x2, y2] = iso.segs[k];
+        const mid = this.worldToScreen((x1 + x2) * 0.5, (y1 + y2) * 0.5);
+        if (mid.sx < 26 || mid.sx > this.width - 26 || mid.sy < 22 || mid.sy > this.height - 22) {
+          continue;
+        }
+        const tooClose = placedLabels.some(
+          (pt) => Math.hypot(pt.sx - mid.sx, pt.sy - mid.sy) < minLabelDistPx
+        );
+        if (tooClose) continue;
+
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.90)";
+        ctx.strokeText(iso.label, mid.sx, mid.sy);
+        ctx.fillStyle = iso.isThreshold ? "#991b1b" : "#0f172a";
+        ctx.fillText(iso.label, mid.sx, mid.sy);
+
+        placedLabels.push(mid);
+        placedForLevel += 1;
+      }
+    }
+
+    ctx.restore();
+  }
+
   _cellColor(cell) {
     if (this.layer === "prediction") {
       const span = Math.max(1e-9, this.stats.predMax - this.stats.predMin);
@@ -841,36 +1230,86 @@ export class SpatialMapRenderer {
       this._drawCityPolygons(ctx, "fill");
     }
 
-    // 2. Interpolated grid cells + optional AoA hatching mask
+    // 2. Interpolated surface: Filled Contour Plot (contourf) OR Discrete Grid Cells
     const cellW = Math.max(2, this.cellSizeX * this.scale + 0.85);
     const cellH = Math.max(2, this.cellSizeY * this.scale + 0.85);
     const halfW = cellW * 0.5;
     const halfH = cellH * 0.5;
 
-    for (const cell of this.projectedCells) {
-      const { sx, sy } = this.worldToScreen(cell.wx, cell.wy);
-      if (sx + halfW < 0 || sx - halfW > this.width || sy + halfH < 0 || sy - halfH > this.height) {
-        continue;
-      }
-      ctx.fillStyle = this._cellColor(cell);
-      ctx.fillRect(sx - halfW, sy - halfH, cellW, cellH);
+    const contourCache =
+      this.renderStyle === "contour" || this.overlays.contours
+        ? this._ensureContourCache()
+        : null;
 
-      if (this.overlays.aoaMask && !cell.within_aoa) {
+    if (this.renderStyle === "contour" && contourCache) {
+      ctx.save();
+      this._clipToCityPolygons(ctx);
+      const topLeft = this.worldToScreen(contourCache.minWx, contourCache.maxWy);
+      const botRight = this.worldToScreen(contourCache.maxWx, contourCache.minWy);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(
+        contourCache.canvas,
+        topLeft.sx,
+        topLeft.sy,
+        Math.max(1, botRight.sx - topLeft.sx),
+        Math.max(1, botRight.sy - topLeft.sy)
+      );
+
+      // AoA hatching mask cleanly clipped to city boundary
+      if (this.overlays.aoaMask) {
         ctx.fillStyle = this.hatchPattern;
+        for (const cell of this.projectedCells) {
+          if (cell.within_aoa) continue;
+          const { sx, sy } = this.worldToScreen(cell.wx, cell.wy);
+          if (sx + halfW < 0 || sx - halfW > this.width || sy + halfH < 0 || sy - halfH > this.height) {
+            continue;
+          }
+          ctx.fillRect(sx - halfW, sy - halfH, cellW, cellH);
+        }
+      }
+      ctx.restore();
+    } else {
+      for (const cell of this.projectedCells) {
+        const { sx, sy } = this.worldToScreen(cell.wx, cell.wy);
+        if (sx + halfW < 0 || sx - halfW > this.width || sy + halfH < 0 || sy - halfH > this.height) {
+          continue;
+        }
+        ctx.fillStyle = this._cellColor(cell);
         ctx.fillRect(sx - halfW, sy - halfH, cellW, cellH);
+
+        if (this.overlays.aoaMask && !cell.within_aoa) {
+          ctx.fillStyle = this.hatchPattern;
+          ctx.fillRect(sx - halfW, sy - halfH, cellW, cellH);
+        }
       }
     }
 
-    // Highlight hovered grid cell
+    // 2b. Crisp Marching Squares Contour Isolines & Inline Labels
+    if (this.overlays.contours && contourCache) {
+      this._drawContourIsolines(ctx, contourCache);
+    }
+
+    // Highlight hovered grid cell / location
     if (this.hoveredItem && this.hoveredItem.type === "grid") {
       const c = this.hoveredItem.data;
       const { sx, sy } = this.worldToScreen(c.wx, c.wy);
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(sx - halfW, sy - halfH, cellW, cellH);
-      ctx.strokeStyle = "#0f172a";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(sx - halfW - 1, sy - halfH - 1, cellW + 2, cellH + 2);
+      if (this.renderStyle === "contour") {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx - halfW, sy - halfH, cellW, cellH);
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sx - halfW - 1, sy - halfH - 1, cellW + 2, cellH + 2);
+      }
     }
 
     // 3. Crisp city boundary outline
