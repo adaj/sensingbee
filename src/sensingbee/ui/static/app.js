@@ -5,6 +5,10 @@
  */
 
 import {
+  initApiMode,
+  getApiStatus,
+  connectLiveBackend,
+  useStaticDemoMode,
   listDatasets,
   getDataset,
   loadNewcastleDemo,
@@ -35,6 +39,8 @@ const state = {
 
 // DOM References
 const el = {
+  btnBackendMode: document.getElementById("btn-backend-mode"),
+  backendModeLabel: document.getElementById("backend-mode-label"),
   datasetSelect: document.getElementById("dataset-select"),
   btnLoadDemo: document.getElementById("btn-load-demo"),
   btnOpenUpload: document.getElementById("btn-open-upload"),
@@ -135,6 +141,8 @@ const el = {
 
   // Upload Modal
   uploadModal: document.getElementById("upload-modal"),
+  uploadStaticNotice: document.getElementById("upload-static-notice"),
+  btnUploadConnectLive: document.getElementById("btn-upload-connect-live"),
   uploadForm: document.getElementById("upload-form"),
   btnCloseUpload: document.getElementById("btn-close-upload"),
   btnCancelUpload: document.getElementById("btn-cancel-upload"),
@@ -148,6 +156,16 @@ const el = {
   upSensorsLabel: document.getElementById("up-sensors-label"),
   upCityLabel: document.getElementById("up-city-label"),
   uploadError: document.getElementById("upload-error"),
+
+  // Backend Connection Modal
+  backendModal: document.getElementById("backend-modal"),
+  backendForm: document.getElementById("backend-form"),
+  btnCloseBackend: document.getElementById("btn-close-backend"),
+  backendStatusText: document.getElementById("backend-status-text"),
+  backendUrlInput: document.getElementById("backend-url-input"),
+  backendError: document.getElementById("backend-error"),
+  btnUseStaticMode: document.getElementById("btn-use-static-mode"),
+  btnConnectLive: document.getElementById("btn-connect-live"),
 
   // Toasts
   toastContainer: document.getElementById("toast-container"),
@@ -544,7 +562,9 @@ async function executeExperiment(silentToast = false) {
   try {
     const result = await runExperiment(spec);
     renderExperimentResult(result);
-    if (!silentToast) {
+    if (result._staticNotice) {
+      showToast(result._staticNotice, "info");
+    } else if (!silentToast) {
       showToast(
         `Completed: ${formatModelName(result.best_model)} won on ${spec.target_variable} (${result.grid_predictions.length} grid cells).`,
         "success"
@@ -585,9 +605,35 @@ async function selectDatasetById(datasetId, autoRun = false) {
   }
 }
 
+function syncBackendModeUI() {
+  const status = getApiStatus();
+  const isStatic = status.mode === "static";
+  if (el.btnBackendMode) {
+    el.btnBackendMode.classList.toggle("btn-mode-static", isStatic);
+    el.btnBackendMode.classList.toggle("btn-mode-live", !isStatic);
+  }
+  if (el.backendModeLabel) {
+    el.backendModeLabel.textContent = isStatic ? "Static Demo" : "Live API";
+  }
+  if (el.backendStatusText) {
+    el.backendStatusText.textContent = isStatic
+      ? `Static GitHub Pages Demo (${status.precomputedCount} precomputed Newcastle runs)`
+      : `Live FastAPI (${status.baseUrl || window.location.origin})`;
+  }
+  if (el.uploadStaticNotice) {
+    el.uploadStaticNotice.hidden = !isStatic;
+  }
+  if (el.btnSubmitUpload) {
+    el.btnSubmitUpload.disabled = isStatic;
+  }
+}
+
 async function bootstrap() {
-  setMapOverlay(true, "Loading Newcastle Urban Observatory dataset…", true);
+  setMapOverlay(true, "Initializing SensingBee workbench…", true);
   try {
+    const apiStatus = await initApiMode();
+    syncBackendModeUI();
+
     const datasets = await listDatasets();
     state.datasets = datasets;
     if (!datasets.length) {
@@ -602,7 +648,14 @@ async function bootstrap() {
     renderDiagnostics(preferred);
     populateExperimentForm(preferred);
 
-    // Run an immediate initial experiment so the workbench opens with a rich live surface
+    if (apiStatus.mode === "static") {
+      // Align initial selector with default precomputed spatial_block + KDE run
+      if (el.cfgCv) el.cfgCv.value = "spatial_block";
+      if (el.cfgGeoMode) el.cfgGeoMode.value = "kde";
+      if (el.cfgSparsity) el.cfgSparsity.checked = true;
+    }
+
+    // Run an immediate initial experiment so the workbench opens with a rich surface
     await executeExperiment(true);
   } catch (err) {
     setMapOverlay(true, `Unable to initialize backend: ${err.message}`, false);
@@ -728,6 +781,7 @@ document.querySelectorAll(".analytics-tab").forEach((tab) => {
 
 // Upload Dataset Modal & Drag/Drop Support
 function openUploadModal() {
+  syncBackendModeUI();
   el.uploadError.hidden = true;
   el.uploadError.textContent = "";
   el.uploadModal.hidden = false;
@@ -738,6 +792,86 @@ function closeUploadModal() {
   el.uploadModal.hidden = true;
 }
 
+function openBackendModal() {
+  syncBackendModeUI();
+  const status = getApiStatus();
+  if (el.backendUrlInput) {
+    el.backendUrlInput.value = status.baseUrl || "http://127.0.0.1:8000";
+  }
+  if (el.backendError) {
+    el.backendError.hidden = true;
+    el.backendError.textContent = "";
+  }
+  if (el.backendModal) {
+    el.backendModal.hidden = false;
+  }
+}
+
+function closeBackendModal() {
+  if (el.backendModal) el.backendModal.hidden = true;
+}
+
+if (el.btnBackendMode) el.btnBackendMode.addEventListener("click", openBackendModal);
+if (el.btnCloseBackend) el.btnCloseBackend.addEventListener("click", closeBackendModal);
+if (el.btnUploadConnectLive) {
+  el.btnUploadConnectLive.addEventListener("click", () => {
+    closeUploadModal();
+    openBackendModal();
+  });
+}
+if (el.backendModal) {
+  el.backendModal.addEventListener("click", (e) => {
+    if (e.target === el.backendModal) closeBackendModal();
+  });
+}
+if (el.btnUseStaticMode) {
+  el.btnUseStaticMode.addEventListener("click", async () => {
+    try {
+      await useStaticDemoMode();
+      syncBackendModeUI();
+      closeBackendModal();
+      showToast("Switched to Static GitHub Pages Demo mode.", "info");
+      await bootstrap();
+    } catch (err) {
+      if (el.backendError) {
+        el.backendError.textContent = `Static bundle unavailable on this server: ${err.message}`;
+        el.backendError.hidden = false;
+      }
+    }
+  });
+}
+if (el.backendForm) {
+  el.backendForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (el.backendError) {
+      el.backendError.hidden = true;
+      el.backendError.textContent = "";
+    }
+    const url = (el.backendUrlInput?.value || "").trim();
+    if (el.btnConnectLive) {
+      el.btnConnectLive.disabled = true;
+      el.btnConnectLive.textContent = "Connecting…";
+    }
+    try {
+      await connectLiveBackend(url);
+      syncBackendModeUI();
+      closeBackendModal();
+      showToast(`Connected to Live SensingBee API (${url || window.location.origin}).`, "success");
+      await bootstrap();
+    } catch (err) {
+      if (el.backendError) {
+        el.backendError.textContent = `Could not reach ${url || "/api/health"}: ${err.message}`;
+        el.backendError.hidden = false;
+      }
+    } finally {
+      if (el.btnConnectLive) {
+        el.btnConnectLive.disabled = false;
+        el.btnConnectLive.textContent = "Connect Live API";
+      }
+    }
+  });
+}
+
 el.btnOpenUpload.addEventListener("click", openUploadModal);
 el.btnCloseUpload.addEventListener("click", closeUploadModal);
 el.btnCancelUpload.addEventListener("click", closeUploadModal);
@@ -745,7 +879,10 @@ el.uploadModal.addEventListener("click", (e) => {
   if (e.target === el.uploadModal) closeUploadModal();
 });
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !el.uploadModal.hidden) closeUploadModal();
+  if (e.key === "Escape") {
+    if (!el.uploadModal.hidden) closeUploadModal();
+    if (el.backendModal && !el.backendModal.hidden) closeBackendModal();
+  }
 });
 
 function wireDropzone(fileInput, labelEl, defaultTitle) {

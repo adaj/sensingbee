@@ -1780,3 +1780,80 @@ html, body {
     width: 196px;
   }
 }
+
+
+/* === Hybrid Static / Live Backend Mode Controls === */
+.btn-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle, #cbd5e1);
+  background: #f8fafc;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.btn-mode .mode-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.btn-mode-live {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+.btn-mode-live .mode-dot {
+  background: #10b981;
+}
+
+.btn-mode-static {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.btn-mode-static .mode-dot {
+  background: #f59e0b;
+}
+
+.static-mode-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #78350f;
+  font-size: 12.5px;
+}
+
+.btn-xs {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.modal-dialog-compact {
+  max-width: 520px;
+}
+
+.backend-status-box {
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  font-size: 12.5px;
+  color: #1e293b;
+}

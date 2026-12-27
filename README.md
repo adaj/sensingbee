@@ -99,6 +99,30 @@ Ao abrir, a UI já carrega automaticamente o benchmark de **Newcastle upon Tyne*
 
 ---
 
+## Publicar o Dashboard no GitHub Pages (`https://adaj.github.io/sensingbee/`)
+
+O dashboard funciona em **Modo Híbrido**:
+- **No GitHub Pages (estático, grátis e instantâneo):** carrega automaticamente um pacote pré-computado de Newcastle (`NO2`, `PM2.5`, `Temperature`, `Humidity` × `Spatial Block` / `LOSO` × `KDE` / `Cell Count` / `Fake Map` / `No Geography`) com mapa interativo, camadas KDE/Incerteza/AoA, ablação de mapa falso e exportação GeoJSON no navegador.
+- **Conexão opcional a um backend ao vivo:** basta clicar no botão **`Static Demo`** no topo do dashboard e informar a URL de um servidor FastAPI local (`http://127.0.0.1:8000`) ou hospedado (ex.: Hugging Face Spaces) para liberar upload de CSVs próprios e re-treino sob demanda.
+
+### Como habilitar no próprio repositório `adaj/sensingbee` (3 cliques)
+O GitHub serve automaticamente qualquer *Project Site* habilitado em `adaj/sensingbee` na URL **`https://adaj.github.io/sensingbee/`** — **sem precisar copiar arquivos para `adaj/adaj.github.io`**:
+
+1. Abra **[https://github.com/adaj/sensingbee/settings/pages](https://github.com/adaj/sensingbee/settings/pages)**.
+2. Em **Build and deployment → Source**, selecione **`GitHub Actions`**.
+3. O workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) já está pronto!
+   - Se quiser publicar **antes de fazer merge em `master`**, vá em **Settings → Environments → `github-pages` → Deployment branches and tags** e adicione `refactor/v2-core-and-ui` (ou selecione *All branches*), depois rode o workflow em **Actions → Deploy SensingBee Dashboard to GitHub Pages → Run workflow**.
+   - Após o merge em `master`, todo `git push` atualiza `https://adaj.github.io/sensingbee/` automaticamente.
+
+Para gerar e testar o bundle estático localmente antes de subir:
+```bash
+PYTHONPATH=src python3 scripts/build_static_site.py --out site
+python3 -m http.server 8080 --directory site
+# Abra http://127.0.0.1:8080 (iniciará em modo "Static Demo")
+```
+
+---
+
 ## Jupyter Notebook: Ingestão Real (UO API + OpenStreetMap) e `GeoDataFrame` Unificado
 
 Para baixar dados reais da **API do Newcastle Urban Observatory** + **POIs do OpenStreetMap** com margem de borda e inspecionar o **`GeoDataFrame` unificado** (mesmas células do grid contendo variáveis de sensores interpoladas + densidades KDE em pontos/km²):

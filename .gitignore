@@ -8,5 +8,6 @@ build/
 .ipynb_checkpoints/
 data/newcastle_real/
 outputs/
+site/
 *.joblib
 .DS_Store

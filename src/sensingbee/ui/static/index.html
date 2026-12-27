@@ -29,6 +29,11 @@
     </div>
 
     <div class="topbar-controls">
+      <button type="button" id="btn-backend-mode" class="btn btn-mode btn-mode-live" title="View or configure Live FastAPI backend connection">
+        <span class="mode-dot" aria-hidden="true"></span>
+        <span id="backend-mode-label">Live API</span>
+      </button>
+
       <div class="dataset-selector-group">
         <label for="dataset-select" class="sr-only">Active Dataset</label>
         <span class="control-label">Dataset</span>
@@ -537,6 +542,13 @@
       </div>
 
       <form id="upload-form" class="modal-body">
+        <div id="upload-static-notice" class="static-mode-notice" hidden>
+          <div>
+            <strong>Static GitHub Pages Demo Mode:</strong> Custom CSV/GeoJSON uploads require a live SensingBee FastAPI backend.
+          </div>
+          <button type="button" id="btn-upload-connect-live" class="btn btn-secondary btn-xs">Connect Live Backend</button>
+        </div>
+
         <div class="form-group">
           <label for="up-name">Dataset Name <span class="req">*</span></label>
           <input type="text" id="up-name" placeholder="e.g., London Air Quality Network" required maxlength="120" />
@@ -591,6 +603,38 @@
         <div class="modal-footer">
           <button type="button" id="btn-cancel-upload" class="btn btn-secondary">Cancel</button>
           <button type="submit" id="btn-submit-upload" class="btn btn-primary">Upload &amp; Validate</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Backend Connection Modal (Hybrid Static / Live Mode) -->
+  <div id="backend-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="backend-modal-title">
+    <div class="modal-dialog modal-dialog-compact">
+      <div class="modal-header">
+        <div>
+          <h2 id="backend-modal-title">Backend Connection</h2>
+          <p class="modal-subtitle">Run interactively with precomputed static data on GitHub Pages, or connect a live SensingBee FastAPI server for custom uploads &amp; live re-training.</p>
+        </div>
+        <button type="button" id="btn-close-backend" class="icon-btn" aria-label="Close modal">&times;</button>
+      </div>
+
+      <form id="backend-form" class="modal-body">
+        <div class="backend-status-box" id="backend-status-box">
+          Current mode: <strong id="backend-status-text">Checking…</strong>
+        </div>
+
+        <div class="form-group">
+          <label for="backend-url-input">Live FastAPI Base URL</label>
+          <input type="url" id="backend-url-input" placeholder="http://127.0.0.1:8000" />
+          <span class="field-hint">Start locally with <code>PYTHONPATH=src python3 -m sensingbee.api.app</code> or point to a hosted Space/server with CORS enabled.</span>
+        </div>
+
+        <div id="backend-error" class="form-error" hidden></div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-use-static-mode" class="btn btn-secondary">Use Static Demo</button>
+          <button type="submit" id="btn-connect-live" class="btn btn-primary">Connect Live API</button>
         </div>
       </form>
     </div>
