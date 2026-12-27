@@ -147,15 +147,26 @@ function extractPolygonRings(geojson) {
   return polygons;
 }
 
-function medianPositiveStep(sortedVals) {
-  const diffs = [];
-  for (let i = 1; i < sortedVals.length; i++) {
-    const d = sortedVals[i] - sortedVals[i - 1];
-    if (d > 1.0) diffs.push(d);
+function estimateGridSpacing2D(cells, fallback) {
+  if (!cells || cells.length < 2) return fallback;
+  const sampleCount = Math.min(cells.length, 48);
+  const stride = Math.max(1, Math.floor(cells.length / sampleCount));
+  const nnDists = [];
+  for (let i = 0; i < cells.length; i += stride) {
+    const a = cells[i];
+    let bestSq = Infinity;
+    for (let j = 0; j < cells.length; j++) {
+      if (i === j) continue;
+      const b = cells[j];
+      const dSq = (a.wx - b.wx) * (a.wx - b.wx) + (a.wy - b.wy) * (a.wy - b.wy);
+      if (dSq > 1.0 && dSq < bestSq) bestSq = dSq;
+    }
+    if (Number.isFinite(bestSq)) nnDists.push(Math.sqrt(bestSq));
   }
-  if (!diffs.length) return null;
-  diffs.sort((a, b) => a - b);
-  return diffs[Math.floor(diffs.length * 0.25)];
+  if (!nnDists.length) return fallback;
+  nnDists.sort((a, b) => a - b);
+  const med = nnDists[Math.floor(nnDists.length * 0.5)];
+  return med >= 25 && med <= fallback * 2.5 ? med : fallback;
 }
 
 function computeNiceLevels(vmin, vmax, targetCount = 9) {
@@ -572,18 +583,11 @@ export class SpatialMapRenderer {
       return { ...cell, _idx: idx, wx: p.x, wy: p.y };
     });
 
-    // Estimate cell dimensions accurately from projected grid spacing
+    // Estimate rotation-invariant metric cell spacing (UTM grids are tilted slightly vs WGS84)
     const resFallback = (result.spec && result.spec.grid_resolution_m) || 500;
-    const uniqueX = Array.from(new Set(xs.map((v) => Math.round(v / 5) * 5))).sort(
-      (a, b) => a - b
-    );
-    const uniqueY = Array.from(new Set(ys.map((v) => Math.round(v / 5) * 5))).sort(
-      (a, b) => a - b
-    );
-    const estDx = medianPositiveStep(uniqueX);
-    const estDy = medianPositiveStep(uniqueY);
-    this.cellSizeX = estDx && estDx <= resFallback * 2.5 ? estDx : resFallback;
-    this.cellSizeY = estDy && estDy <= resFallback * 2.5 ? estDy : resFallback;
+    const estStep = estimateGridSpacing2D(this.projectedCells, resFallback);
+    this.cellSizeX = estStep;
+    this.cellSizeY = estStep;
 
     // Project sensors
     this.projectedSensors = (result.sensors || []).map((s) => {
@@ -729,8 +733,8 @@ export class SpatialMapRenderer {
     if (!this.result) return;
     const spanX = Math.max(100, this.dataBounds.maxX - this.dataBounds.minX);
     const spanY = Math.max(100, this.dataBounds.maxY - this.dataBounds.minY);
-    const padX = 48;
-    const padY = 48;
+    const padX = 56;
+    const padY = 64;
     const usableW = Math.max(120, this.width - padX * 2);
     const usableH = Math.max(120, this.height - padY * 2);
     this.scale = Math.min(usableW / spanX, usableH / spanY);
@@ -866,12 +870,12 @@ export class SpatialMapRenderer {
   }
 
   _drawBackgroundGrid(ctx) {
-    ctx.fillStyle = "#eef2f6";
+    ctx.fillStyle = "#f1f5f9";
     ctx.fillRect(0, 0, this.width, this.height);
 
     // Subtle cartographic graticule lines
     ctx.save();
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.24)";
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
     ctx.lineWidth = 1;
     const stepPx = 64;
     ctx.beginPath();
@@ -964,96 +968,104 @@ export class SpatialMapRenderer {
       return null;
     }
 
-    let minWx = Infinity;
-    let maxWx = -Infinity;
-    let minWy = Infinity;
-    let maxWy = -Infinity;
-    for (const c of this.projectedCells) {
-      if (c.wx < minWx) minWx = c.wx;
-      if (c.wx > maxWx) maxWx = c.wx;
-      if (c.wy < minWy) minWy = c.wy;
-      if (c.wy > maxWy) maxWy = c.wy;
-    }
-    const stepX = Math.max(10, this.cellSizeX);
-    const stepY = Math.max(10, this.cellSizeY);
-    const nx = Math.max(2, Math.min(120, Math.round((maxWx - minWx) / stepX) + 1));
-    const ny = Math.max(2, Math.min(120, Math.round((maxWy - minWy) / stepY) + 1));
-
-    const base = new Float64Array(nx * ny).fill(NaN);
-    const counts = new Uint16Array(nx * ny);
+    // Collect valid scalar samples from projected grid cells
+    const samples = [];
     for (const c of this.projectedCells) {
       const val = this._cellScalar(c);
-      if (val === null || val === undefined || !Number.isFinite(val)) continue;
-      const ix = Math.max(0, Math.min(nx - 1, Math.round((c.wx - minWx) / stepX)));
-      const iy = Math.max(0, Math.min(ny - 1, Math.round((c.wy - minWy) / stepY)));
-      const idx = iy * nx + ix;
-      if (counts[idx] === 0) {
-        base[idx] = val;
-      } else {
-        base[idx] = (base[idx] * counts[idx] + val) / (counts[idx] + 1);
+      if (val !== null && val !== undefined && Number.isFinite(val)) {
+        samples.push({ x: c.wx, y: c.wy, v: val });
       }
-      counts[idx] += 1;
+    }
+    if (samples.length < 4) {
+      this._contourCacheKey = key;
+      this._contourCache = null;
+      return null;
     }
 
-    // Pad 3 rings outward from valid cells so clipping to the exact city polygon has smooth edges
-    let padded = Float64Array.from(base);
-    for (let pass = 0; pass < 3; pass++) {
-      const next = Float64Array.from(padded);
-      for (let iy = 0; iy < ny; iy++) {
-        for (let ix = 0; ix < nx; ix++) {
-          const idx = iy * nx + ix;
-          if (Number.isFinite(padded[idx])) continue;
-          let sum = 0;
-          let wsum = 0;
-          for (let dy = -1; dy <= 1; dy++) {
-            for (let dx = -1; dx <= 1; dx++) {
-              if (dx === 0 && dy === 0) continue;
-              const jx = ix + dx;
-              const jy = iy + dy;
-              if (jx < 0 || jx >= nx || jy < 0 || jy >= ny) continue;
-              const nv = padded[jy * nx + jx];
-              if (Number.isFinite(nv)) {
-                const w = dx === 0 || dy === 0 ? 1.0 : 0.5;
-                sum += nv * w;
-                wsum += w;
-              }
-            }
-          }
-          if (wsum > 0) next[idx] = sum / wsum;
-        }
-      }
-      padded = next;
+    // Cover the full padded city bounding box so ctx.clip(cityPolygon) has zero edge gaps
+    const minWx = this.dataBounds.minX;
+    const maxWx = this.dataBounds.maxX;
+    const minWy = this.dataBounds.minY;
+    const maxWy = this.dataBounds.maxY;
+    const spanX = Math.max(100, maxWx - minWx);
+    const spanY = Math.max(100, maxWy - minWy);
+
+    // Rotation-invariant smooth Gaussian/IDW rasterization via spatial hash buckets
+    const targetMaxDim = 148;
+    const aspect = spanX / spanY;
+    const rx = aspect >= 1 ? targetMaxDim : Math.max(48, Math.round(targetMaxDim * aspect));
+    const ry = aspect >= 1 ? Math.max(48, Math.round(targetMaxDim / aspect)) : targetMaxDim;
+    const dxFine = spanX / (rx - 1);
+    const dyFine = spanY / (ry - 1);
+
+    const step = Math.max(50, Math.min(this.cellSizeX, this.cellSizeY));
+    const bucketSize = step * 1.5;
+    const bCols = Math.max(1, Math.ceil(spanX / bucketSize) + 2);
+    const bRows = Math.max(1, Math.ceil(spanY / bucketSize) + 2);
+    const buckets = new Array(bCols * bRows);
+    for (let k = 0; k < samples.length; k++) {
+      const s = samples[k];
+      const bx = Math.max(0, Math.min(bCols - 1, Math.floor((s.x - minWx) / bucketSize)));
+      const by = Math.max(0, Math.min(bRows - 1, Math.floor((s.y - minWy) / bucketSize)));
+      const bIdx = by * bCols + bx;
+      if (!buckets[bIdx]) buckets[bIdx] = [];
+      buckets[bIdx].push(s);
     }
 
-    // Upsample smoothly via bilinear interpolation
-    const sub = Math.max(3, Math.min(8, Math.round(140 / Math.max(nx, ny))));
-    const rx = (nx - 1) * sub + 1;
-    const ry = (ny - 1) * sub + 1;
-    const dxFine = (nx > 1 ? (maxWx - minWx) / (rx - 1) : stepX);
-    const dyFine = (ny > 1 ? (maxWy - minWy) / (ry - 1) : stepY);
+    const searchRadius = step * 2.4;
+    const searchRadiusSq = searchRadius * searchRadius;
+    const invTwoSigmaSq = 1.0 / (2.0 * (step * 0.85) * (step * 0.85));
     const field = new Float64Array(rx * ry).fill(NaN);
 
     for (let j = 0; j < ry; j++) {
-      const fy = j / sub;
-      const y0 = Math.min(ny - 2, Math.floor(fy));
-      const ty = fy - y0;
+      const wy = minWy + j * dyFine;
+      const by = Math.max(0, Math.min(bRows - 1, Math.floor((wy - minWy) / bucketSize)));
+      const by0 = Math.max(0, by - 2);
+      const by1 = Math.min(bRows - 1, by + 2);
+
       for (let i = 0; i < rx; i++) {
-        const fx = i / sub;
-        const x0 = Math.min(nx - 2, Math.floor(fx));
-        const tx = fx - x0;
-        const v00 = padded[y0 * nx + x0];
-        const v10 = padded[y0 * nx + x0 + 1];
-        const v01 = padded[(y0 + 1) * nx + x0];
-        const v11 = padded[(y0 + 1) * nx + x0 + 1];
-        if (Number.isFinite(v00) && Number.isFinite(v10) && Number.isFinite(v01) && Number.isFinite(v11)) {
-          const top = v01 * (1 - tx) + v11 * tx;
-          const bot = v00 * (1 - tx) + v10 * tx;
-          field[j * rx + i] = bot * (1 - ty) + top * ty;
+        const wx = minWx + i * dxFine;
+        const bx = Math.max(0, Math.min(bCols - 1, Math.floor((wx - minWx) / bucketSize)));
+        const bx0 = Math.max(0, bx - 2);
+        const bx1 = Math.min(bCols - 1, bx + 2);
+
+        let wSum = 0;
+        let vSum = 0;
+        let closestDistSq = Infinity;
+        let closestVal = NaN;
+
+        for (let cy = by0; cy <= by1; cy++) {
+          const rowOff = cy * bCols;
+          for (let cx = bx0; cx <= bx1; cx++) {
+            const cellList = buckets[rowOff + cx];
+            if (!cellList) continue;
+            for (let m = 0; m < cellList.length; m++) {
+              const s = cellList[m];
+              const dx = wx - s.x;
+              const dy = wy - s.y;
+              const dSq = dx * dx + dy * dy;
+              if (dSq < closestDistSq) {
+                closestDistSq = dSq;
+                closestVal = s.v;
+              }
+              if (dSq <= searchRadiusSq) {
+                const w = Math.exp(-dSq * invTwoSigmaSq);
+                wSum += w;
+                vSum += w * s.v;
+              }
+            }
+          }
+        }
+
+        if (wSum > 1e-12) {
+          field[j * rx + i] = vSum / wSum;
+        } else if (Number.isFinite(closestVal)) {
+          field[j * rx + i] = closestVal;
         }
       }
     }
 
-    // Render stepped filled contour bands (classic contourf look) to offscreen canvas
+    // Render stepped filled contour bands (classic matplotlib contourf look) to offscreen canvas
     const [vmin, vmax] = this._layerValueRange();
     const span = Math.max(1e-9, vmax - vmin);
     const nBands = 12;
@@ -1064,7 +1076,7 @@ export class SpatialMapRenderer {
     const img = octx.createImageData(rx, ry);
 
     for (let j = 0; j < ry; j++) {
-      const canvasY = ry - 1 - j; // flip Y for screen canvas coordinates
+      const canvasY = ry - 1 - j;
       for (let i = 0; i < rx; i++) {
         const val = field[j * rx + i];
         if (!Number.isFinite(val)) continue;
@@ -1076,7 +1088,7 @@ export class SpatialMapRenderer {
         img.data[pIdx] = r;
         img.data[pIdx + 1] = g;
         img.data[pIdx + 2] = b;
-        img.data[pIdx + 3] = 232;
+        img.data[pIdx + 3] = 235;
       }
     }
     octx.putImageData(img, 0, 0);
@@ -1269,6 +1281,8 @@ export class SpatialMapRenderer {
       }
       ctx.restore();
     } else {
+      ctx.save();
+      this._clipToCityPolygons(ctx);
       for (const cell of this.projectedCells) {
         const { sx, sy } = this.worldToScreen(cell.wx, cell.wy);
         if (sx + halfW < 0 || sx - halfW > this.width || sy + halfH < 0 || sy - halfH > this.height) {
@@ -1282,6 +1296,7 @@ export class SpatialMapRenderer {
           ctx.fillRect(sx - halfW, sy - halfH, cellW, cellH);
         }
       }
+      ctx.restore();
     }
 
     // 2b. Crisp Marching Squares Contour Isolines & Inline Labels

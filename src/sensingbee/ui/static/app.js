@@ -1,7 +1,7 @@
 /**
- * SensingBee v2 Frontend Application Controller.
- * Coordinates dataset lifecycle, diagnostics, experiment execution, map canvas,
- * scientific analytics charts, file uploads (FileReader -> JSON), and GIS exports.
+ * SensingBee Frontend Application Controller.
+ * Coordinates dataset lifecycle, slide-over drawer, popovers, experiment execution,
+ * interactive map canvas, editorial report charts, file uploads, and GIS exports.
  */
 
 import {
@@ -20,8 +20,8 @@ import { SpatialMapRenderer } from "./map.js";
 import {
   formatModelName,
   formatCvName,
-  formatGeoMode,
   formatCategoryName,
+  summarizeGeoAblation,
   renderLeakageComparison,
   renderBenchmarkTable,
   renderGeoAblation,
@@ -35,19 +35,45 @@ const state = {
   activeDataset: null,
   activeResult: null,
   isRunning: false,
+  drawerOpen: false,
+  drawerTab: "configure",
+  configDirty: false,
 };
 
 // DOM References
 const el = {
-  btnBackendMode: document.getElementById("btn-backend-mode"),
-  backendModeLabel: document.getElementById("backend-mode-label"),
+  // Header
   datasetSelect: document.getElementById("dataset-select"),
-  btnLoadDemo: document.getElementById("btn-load-demo"),
-  btnOpenUpload: document.getElementById("btn-open-upload"),
+  cfgVariable: document.getElementById("cfg-variable"),
+  btnOpenConfig: document.getElementById("btn-open-config"),
+  btnOpenData: document.getElementById("btn-open-data"),
+  configDirtyDot: document.getElementById("config-dirty-dot"),
+  dataWarnDot: document.getElementById("data-warn-dot"),
+  btnExportMenu: document.getElementById("btn-export-menu"),
+  exportPopover: document.getElementById("export-popover"),
   btnExportGeojson: document.getElementById("btn-export-geojson"),
   btnExportJson: document.getElementById("btn-export-json"),
+  btnBackendMode: document.getElementById("btn-backend-mode"),
+  backendModeLabel: document.getElementById("backend-mode-label"),
 
-  // Diagnostics
+  // Takeaway Strip
+  takeawayMain: document.getElementById("takeaway-main"),
+  takeawayMeta: document.getElementById("takeaway-meta"),
+  takeawayWarningWrap: document.getElementById("takeaway-warning-wrap"),
+  takeawayWarningBtn: document.getElementById("takeaway-warning-btn"),
+  takeawayWarningPopover: document.getElementById("takeaway-warning-popover"),
+
+  // Slide-Over Drawer
+  drawerBackdrop: document.getElementById("drawer-backdrop"),
+  configDrawer: document.getElementById("config-drawer"),
+  btnCloseDrawer: document.getElementById("btn-close-drawer"),
+  drawerPaneConfigure: document.getElementById("drawer-pane-configure"),
+  drawerPaneDiagnostics: document.getElementById("drawer-pane-diagnostics"),
+  drawerStaticNote: document.getElementById("drawer-static-note"),
+
+  // Diagnostics (Drawer Tab 2)
+  btnOpenUpload: document.getElementById("btn-open-upload"),
+  btnLoadDemo: document.getElementById("btn-load-demo"),
   diagName: document.getElementById("diag-dataset-name"),
   diagCrsMetric: document.getElementById("diag-crs-metric"),
   diagCrsSource: document.getElementById("diag-crs-source"),
@@ -60,9 +86,8 @@ const el = {
   diagBbox: document.getElementById("diag-bbox"),
   diagWarnings: document.getElementById("diag-warnings"),
 
-  // Experiment Form
+  // Experiment Form (Drawer Tab 1)
   expForm: document.getElementById("experiment-form"),
-  cfgVariable: document.getElementById("cfg-variable"),
   cfgTimestamp: document.getElementById("cfg-timestamp"),
   cfgCv: document.getElementById("cfg-cv"),
   cfgNsplits: document.getElementById("cfg-nsplits"),
@@ -83,24 +108,11 @@ const el = {
   cfgSuggestions: document.getElementById("cfg-suggestions"),
   btnRun: document.getElementById("btn-run-experiment"),
 
-  // Summary KPIs
-  kpiBestModel: document.getElementById("kpi-best-model"),
-  kpiBestR2: document.getElementById("kpi-best-r2"),
-  kpiBestRmse: document.getElementById("kpi-best-rmse"),
-  kpiPicp: document.getElementById("kpi-picp"),
-  kpiTargetCi: document.getElementById("kpi-target-ci"),
-  kpiMpiw: document.getElementById("kpi-mpiw"),
-  kpiAoaCoverage: document.getElementById("kpi-aoa-coverage"),
-  kpiAoaThreshold: document.getElementById("kpi-aoa-threshold"),
-  kpiGridCells: document.getElementById("kpi-grid-cells"),
-  kpiBandwidth: document.getElementById("kpi-bandwidth"),
-  kpiTimestampUsed: document.getElementById("kpi-timestamp-used"),
-  summaryNotes: document.getElementById("summary-notes"),
-  geoWarningsRibbon: document.getElementById("geo-warnings-ribbon"),
-
-  // Map Controls
+  // Map Canvas & Controls
   kdeLayerSelectWrap: document.getElementById("kde-layer-select-wrap"),
   kdeLayerSelect: document.getElementById("kde-layer-select"),
+  btnMapLayers: document.getElementById("btn-map-layers"),
+  mapLayersPopover: document.getElementById("map-layers-popover"),
   mapViewport: document.getElementById("map-viewport"),
   mapCanvas: document.getElementById("spatial-map-canvas"),
   mapTooltip: document.getElementById("map-tooltip"),
@@ -111,6 +123,7 @@ const el = {
   legendMin: document.getElementById("legend-min"),
   legendMid: document.getElementById("legend-mid"),
   legendMax: document.getElementById("legend-max"),
+  legendKeys: document.getElementById("legend-keys"),
   mapScaleBar: document.getElementById("map-scale-bar"),
   mapScaleLabel: document.getElementById("map-scale-label"),
   mapScaleLine: document.getElementById("map-scale-line"),
@@ -127,18 +140,14 @@ const el = {
   btnZoomOut: document.getElementById("map-zoom-out"),
   btnResetView: document.getElementById("map-reset-view"),
 
-  // Analytics Panes & Badges
-  leakageBanner: document.getElementById("leakage-banner"),
-  benchmarkContainer: document.getElementById("benchmark-table-container"),
+  // Editorial Report Containers
+  geoVerdictSlot: document.getElementById("geo-verdict-slot"),
   geoAblationContainer: document.getElementById("geo-ablation-container"),
   featureContainer: document.getElementById("feature-importance-container"),
-  sparsityContainer: document.getElementById("sparsity-chart-container"),
+  benchmarkContainer: document.getElementById("benchmark-table-container"),
+  leakageBanner: document.getElementById("leakage-banner"),
   placementContainer: document.getElementById("placement-table-container"),
-  badgeModels: document.getElementById("badge-models"),
-  badgeGeoAblation: document.getElementById("badge-geo-ablation"),
-  badgeFeatures: document.getElementById("badge-features"),
-  badgeSparsity: document.getElementById("badge-sparsity"),
-  badgePlacement: document.getElementById("badge-placement"),
+  sparsityContainer: document.getElementById("sparsity-chart-container"),
 
   // Upload Modal
   uploadModal: document.getElementById("upload-modal"),
@@ -189,7 +198,18 @@ const mapRenderer = new SpatialMapRenderer({
   scaleLineEl: el.mapScaleLine,
 });
 
+// ============================================================================
 // Utility Helpers
+// ============================================================================
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
 function showToast(message, type = "info") {
   const toast = document.createElement("div");
   toast.className = `toast toast-${type}`;
@@ -235,13 +255,124 @@ function triggerDownload(contentString, filename, mimeType) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// Render Dataset Diagnostics & Populate Form
+// ============================================================================
+// Popovers & Slide-Over Drawer Controller
+// ============================================================================
+
+const popovers = [
+  { btn: el.btnExportMenu, panel: el.exportPopover },
+  { btn: el.btnMapLayers, panel: el.mapLayersPopover },
+  { btn: el.takeawayWarningBtn, panel: el.takeawayWarningPopover },
+];
+
+function closeAllPopovers(exceptPanel = null) {
+  for (const item of popovers) {
+    if (!item.panel || item.panel === exceptPanel) continue;
+    item.panel.hidden = true;
+    if (item.btn) item.btn.setAttribute("aria-expanded", "false");
+  }
+}
+
+function togglePopover(btn, panel) {
+  if (!panel) return;
+  const willOpen = panel.hidden;
+  closeAllPopovers(willOpen ? panel : null);
+  panel.hidden = !willOpen;
+  if (btn) btn.setAttribute("aria-expanded", String(willOpen));
+}
+
+for (const { btn, panel } of popovers) {
+  if (!btn || !panel) continue;
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePopover(btn, panel);
+  });
+  panel.addEventListener("click", (e) => e.stopPropagation());
+}
+
+document.addEventListener("click", () => closeAllPopovers());
+
+function setDrawerTab(tabName) {
+  state.drawerTab = tabName === "diagnostics" ? "diagnostics" : "configure";
+  document.querySelectorAll(".drawer-tab").forEach((t) => {
+    const active = t.dataset.drawerTab === state.drawerTab;
+    t.classList.toggle("active", active);
+    t.setAttribute("aria-selected", String(active));
+  });
+  if (el.drawerPaneConfigure) {
+    el.drawerPaneConfigure.hidden = state.drawerTab !== "configure";
+  }
+  if (el.drawerPaneDiagnostics) {
+    el.drawerPaneDiagnostics.hidden = state.drawerTab !== "diagnostics";
+  }
+  syncHeaderDrawerButtons();
+}
+
+function syncHeaderDrawerButtons() {
+  if (el.btnOpenConfig) {
+    const active = state.drawerOpen && state.drawerTab === "configure";
+    el.btnOpenConfig.classList.toggle("is-active", active);
+    el.btnOpenConfig.setAttribute("aria-expanded", String(active));
+  }
+  if (el.btnOpenData) {
+    const active = state.drawerOpen && state.drawerTab === "diagnostics";
+    el.btnOpenData.classList.toggle("is-active", active);
+    el.btnOpenData.setAttribute("aria-expanded", String(active));
+  }
+}
+
+function openDrawer(tabName = "configure") {
+  closeAllPopovers();
+  setDrawerTab(tabName);
+  state.drawerOpen = true;
+  if (el.drawerBackdrop) el.drawerBackdrop.hidden = false;
+  if (el.configDrawer) el.configDrawer.hidden = false;
+  syncHeaderDrawerButtons();
+}
+
+function closeDrawer() {
+  state.drawerOpen = false;
+  if (el.drawerBackdrop) el.drawerBackdrop.hidden = true;
+  if (el.configDrawer) el.configDrawer.hidden = true;
+  syncHeaderDrawerButtons();
+}
+
+if (el.btnOpenConfig) {
+  el.btnOpenConfig.addEventListener("click", () => {
+    if (state.drawerOpen && state.drawerTab === "configure") closeDrawer();
+    else openDrawer("configure");
+  });
+}
+
+if (el.btnOpenData) {
+  el.btnOpenData.addEventListener("click", () => {
+    if (state.drawerOpen && state.drawerTab === "diagnostics") closeDrawer();
+    else openDrawer("diagnostics");
+  });
+}
+
+if (el.btnCloseDrawer) el.btnCloseDrawer.addEventListener("click", closeDrawer);
+if (el.drawerBackdrop) el.drawerBackdrop.addEventListener("click", closeDrawer);
+
+document.querySelectorAll(".drawer-tab").forEach((tab) => {
+  tab.addEventListener("click", () => setDrawerTab(tab.dataset.drawerTab));
+});
+
+function setConfigDirty(dirty) {
+  state.configDirty = Boolean(dirty);
+  if (el.configDirtyDot) el.configDirtyDot.hidden = !state.configDirty;
+}
+
+// ============================================================================
+// Dataset Diagnostics & Experiment Form Population
+// ============================================================================
+
 function populateDatasetSelect() {
   el.datasetSelect.innerHTML = "";
   for (const ds of state.datasets) {
     const opt = document.createElement("option");
     opt.value = ds.dataset_id;
-    opt.textContent = `${ds.name} (${ds.n_sensors} sensors)`;
+    opt.textContent = ds.name;
     el.datasetSelect.appendChild(opt);
   }
   if (state.activeDataset) {
@@ -252,7 +383,7 @@ function populateDatasetSelect() {
 function renderDiagnostics(summary) {
   el.diagName.textContent = summary.name;
   el.diagCrsMetric.textContent = summary.crs_metric || "Metric UTM";
-  el.diagCrsSource.textContent = `Src: ${summary.crs_source || "EPSG:4326"}`;
+  el.diagCrsSource.textContent = `Src ${summary.crs_source || "EPSG:4326"}`;
   el.diagSensors.textContent = String(summary.n_sensors);
   el.diagSamples.textContent = Number(summary.n_samples).toLocaleString();
   el.diagMedianSpacing.textContent = fmtMeters(summary.median_nearest_sensor_m);
@@ -267,24 +398,28 @@ function renderDiagnostics(summary) {
     el.diagBbox.textContent = "—";
   }
 
+  const hasWarnings = Array.isArray(summary.warnings) && summary.warnings.length > 0;
+  if (el.dataWarnDot) {
+    el.dataWarnDot.hidden = !hasWarnings;
+  }
+
   el.diagWarnings.innerHTML = "";
-  if (Array.isArray(summary.warnings) && summary.warnings.length > 0) {
+  if (hasWarnings) {
     for (const w of summary.warnings) {
       const div = document.createElement("div");
-      div.className = "warning-pill";
+      div.className = "diag-warning-item";
       div.textContent = w;
       el.diagWarnings.appendChild(div);
     }
   } else {
     const ok = document.createElement("div");
-    ok.className = "ok-pill";
-    ok.textContent = "No data quality warnings detected.";
+    ok.className = "diag-ok-item";
+    ok.innerHTML = `<span class="diag-ok-dot" aria-hidden="true"></span><span>No data quality warnings detected.</span>`;
     el.diagWarnings.appendChild(ok);
   }
 }
 
 function populateExperimentForm(summary) {
-  // Variables
   const prevVar = el.cfgVariable.value;
   el.cfgVariable.innerHTML = "";
   for (const v of summary.variables || []) {
@@ -295,13 +430,14 @@ function populateExperimentForm(summary) {
   }
   if (prevVar && (summary.variables || []).includes(prevVar)) {
     el.cfgVariable.value = prevVar;
+  } else if ((summary.variables || []).includes("NO2")) {
+    el.cfgVariable.value = "NO2";
   }
 
-  // Timestamps
   el.cfgTimestamp.innerHTML = "";
   const latestOpt = document.createElement("option");
   latestOpt.value = "";
-  latestOpt.textContent = "Latest available timestamp";
+  latestOpt.textContent = "Latest available snapshot";
   el.cfgTimestamp.appendChild(latestOpt);
 
   const timestamps = [...(summary.timestamps || [])].reverse();
@@ -312,7 +448,6 @@ function populateExperimentForm(summary) {
     el.cfgTimestamp.appendChild(opt);
   }
 
-  // Clamp k_neighbors gently if sensor network is small
   if (summary.n_sensors > 2) {
     const maxK = Math.min(30, Math.max(2, summary.n_sensors - 1));
     el.cfgKNeighbors.max = String(maxK);
@@ -401,72 +536,105 @@ function buildExperimentSpec() {
   };
 }
 
-function renderSummaryKpis(result) {
+// ============================================================================
+// Zone B: 1-Line Editorial Takeaway Strip
+// ============================================================================
+
+function renderTakeawayStrip(result) {
+  const variable = (result.spec && result.spec.target_variable) || "Value";
   const bestMetrics =
     (result.metrics || []).find((m) => m.model === result.best_model) ||
     (result.metrics || [])[0];
+  const geoSummary = summarizeGeoAblation(result.geo_ablation, result.selected_bandwidth_m);
 
-  el.kpiBestModel.textContent = formatModelName(result.best_model);
+  const clauses = [`<strong>${escapeHtml(variable)}</strong>`];
+
   if (bestMetrics) {
-    el.kpiBestR2.hidden = false;
-    el.kpiBestR2.textContent = `R² ${Number(bestMetrics.r2).toFixed(3)}`;
-    el.kpiBestRmse.textContent = `RMSE ${Number(bestMetrics.rmse).toFixed(3)} · MAE ${Number(bestMetrics.mae).toFixed(3)} (${formatCvName(bestMetrics.cv_strategy)})`;
-    el.kpiPicp.textContent =
-      bestMetrics.picp !== null && bestMetrics.picp !== undefined
-        ? `${(bestMetrics.picp * 100).toFixed(1)}%`
-        : "—";
-    el.kpiTargetCi.textContent = `target ${Math.round((result.spec.confidence_level || 0.9) * 100)}%`;
-    el.kpiMpiw.textContent =
-      bestMetrics.mpiw !== null && bestMetrics.mpiw !== undefined
-        ? `Mean interval width: ${Number(bestMetrics.mpiw).toFixed(3)}`
-        : "Mean interval width: —";
+    const r2Str = Number.isFinite(bestMetrics.r2) ? Number(bestMetrics.r2).toFixed(2) : "—";
+    const rmseStr = Number.isFinite(bestMetrics.rmse) ? Number(bestMetrics.rmse).toFixed(2) : "—";
+    clauses.push(
+      `${escapeHtml(formatModelName(result.best_model))} (R&sup2; <span class="mono">${r2Str}</span>, RMSE <span class="mono">${rmseStr}</span> &middot; ${escapeHtml(formatCvName(bestMetrics.cv_strategy))})`
+    );
   } else {
-    el.kpiBestR2.hidden = true;
-    el.kpiBestRmse.textContent = "—";
-    el.kpiPicp.textContent = "—";
-    el.kpiTargetCi.textContent = "";
-    el.kpiMpiw.textContent = "—";
+    clauses.push(escapeHtml(formatModelName(result.best_model)));
   }
 
-  el.kpiAoaCoverage.textContent = `${(Number(result.aoa_coverage_fraction || 0) * 100).toFixed(1)}%`;
-  el.kpiAoaThreshold.textContent = `DI threshold: ${Number(result.aoa_threshold || 0).toFixed(3)}`;
-  el.kpiGridCells.textContent = `${(result.grid_predictions || []).length.toLocaleString()} cells`;
+  if (geoSummary && geoSummary.deltaVsFake !== null) {
+    const sign = geoSummary.deltaVsFake > 0 ? "+" : "−";
+    const absDelta = Math.abs(geoSummary.deltaVsFake).toFixed(2);
+    if (geoSummary.genuineSignal) {
+      clauses.push(
+        `<span class="takeaway-signal takeaway-verified">Real OSM KDE beats Fake Map by <span class="mono">${sign}${absDelta}</span> RMSE</span>`
+      );
+    } else {
+      clauses.push(
+        `<span class="takeaway-signal takeaway-caution">No gain over Fake Map placebo (<span class="mono">${sign}${absDelta}</span> RMSE)</span>`
+      );
+    }
+  } else if (bestMetrics && bestMetrics.picp !== null && bestMetrics.picp !== undefined) {
+    const targetPct = Math.round(((result.spec && result.spec.confidence_level) || 0.9) * 100);
+    clauses.push(
+      `PICP <span class="mono">${(bestMetrics.picp * 100).toFixed(1)}%</span> (target ${targetPct}%)`
+    );
+  }
 
+  el.takeawayMain.innerHTML = clauses.join(`<span class="takeaway-sep">&middot;</span>`);
+
+  // Right-side compact monospace metadata
+  const metaParts = [];
+  if (Number.isFinite(result.aoa_coverage_fraction)) {
+    metaParts.push(`AoA ${(result.aoa_coverage_fraction * 100).toFixed(0)}%`);
+  }
   if (
     result.selected_bandwidth_m !== null &&
     result.selected_bandwidth_m !== undefined &&
     Number.isFinite(result.selected_bandwidth_m)
   ) {
-    el.kpiBandwidth.textContent = `h* = ${Math.round(result.selected_bandwidth_m)} m`;
-    el.kpiBandwidth.hidden = false;
-  } else {
-    el.kpiBandwidth.hidden = true;
+    metaParts.push(`h* ${Math.round(result.selected_bandwidth_m)}m`);
   }
-
-  const geoModeLabel = formatGeoMode((result.spec && result.spec.geo_feature_mode) || "kde");
-  const nCats = (result.geo_categories_used || []).length;
-  const catNote = nCats > 0 ? ` · ${nCats} POI cats` : "";
-  el.kpiTimestampUsed.textContent = `${geoModeLabel}${catNote} · ${result.timestamp_used}`;
-
-  if (Array.isArray(result.summary_notes) && result.summary_notes.length > 0) {
-    el.summaryNotes.innerHTML = result.summary_notes
-      .map((note) => `<span class="note-item">${note.replaceAll("<", "&lt;")}</span>`)
-      .join("");
-    el.summaryNotes.hidden = false;
-  } else {
-    el.summaryNotes.hidden = true;
-    el.summaryNotes.innerHTML = "";
+  const nSensors = (result.sensors || []).length;
+  if (nSensors > 0) {
+    metaParts.push(`${nSensors} sensors`);
   }
+  el.takeawayMeta.textContent = metaParts.join(" · ");
 
-  if (Array.isArray(result.geo_warnings) && result.geo_warnings.length > 0) {
-    el.geoWarningsRibbon.innerHTML = result.geo_warnings
-      .map((w) => `<div class="geo-warning-item">${w.replaceAll("<", "&lt;")}</div>`)
-      .join("");
-    el.geoWarningsRibbon.hidden = false;
+  // Conditional quiet warning trigger
+  const warnings = Array.isArray(result.geo_warnings) ? result.geo_warnings : [];
+  if (warnings.length > 0) {
+    el.takeawayWarningWrap.hidden = false;
+    el.takeawayWarningBtn.textContent = `! ${warnings.length} ${warnings.length === 1 ? "note" : "notes"}`;
+    el.takeawayWarningPopover.innerHTML = `
+      <div class="popover-section-label">Methodological Notes</div>
+      ${warnings
+        .map((w) => `<div class="warning-popover-item">${escapeHtml(w)}</div>`)
+        .join("")}
+    `;
   } else {
-    el.geoWarningsRibbon.hidden = true;
-    el.geoWarningsRibbon.innerHTML = "";
+    el.takeawayWarningWrap.hidden = true;
+    el.takeawayWarningPopover.hidden = true;
+    el.takeawayWarningPopover.innerHTML = "";
   }
+}
+
+// ============================================================================
+// Map Helpers & Experiment Result Rendering
+// ============================================================================
+
+function syncLegendKeysVisibility() {
+  if (!el.legendKeys) return;
+  const states = {
+    sensors: el.ovSensors ? el.ovSensors.checked : true,
+    recommended: el.ovRecommended ? el.ovRecommended.checked : true,
+    aoaMask: el.ovAoaMask ? el.ovAoaMask.checked : true,
+  };
+  let anyVisible = false;
+  el.legendKeys.querySelectorAll("[data-legend-key]").forEach((node) => {
+    const key = node.dataset.legendKey;
+    const show = Boolean(states[key]);
+    node.hidden = !show;
+    if (show) anyVisible = true;
+  });
+  el.legendKeys.hidden = !anyVisible;
 }
 
 function populateKdeLayerSelector(result) {
@@ -479,7 +647,7 @@ function populateKdeLayerSelector(result) {
   if (!layers.length) {
     const opt = document.createElement("option");
     opt.value = "";
-    opt.textContent = "No KDE layers available";
+    opt.textContent = "No KDE layers";
     el.kdeLayerSelect.appendChild(opt);
     el.kdeLayerSelect.disabled = true;
   } else {
@@ -487,7 +655,7 @@ function populateKdeLayerSelector(result) {
     for (const name of layers) {
       const opt = document.createElement("option");
       opt.value = name;
-      opt.textContent = `${formatCategoryName(name)} (pts/km²)`;
+      opt.textContent = formatCategoryName(name);
       el.kdeLayerSelect.appendChild(opt);
     }
     if (mapRenderer.activeKdeLayer && layers.includes(mapRenderer.activeKdeLayer)) {
@@ -506,25 +674,37 @@ function renderExperimentResult(result) {
   el.btnExportGeojson.disabled = false;
   el.btnExportJson.disabled = false;
 
-  renderSummaryKpis(result);
+  renderTakeawayStrip(result);
   mapRenderer.setData(result);
   populateKdeLayerSelector(result);
+  syncLegendKeysVisibility();
   setMapOverlay(false);
 
+  // Tab 1: Geography Check (Verdict + Placebo Ablation + Top Feature Drivers)
+  renderGeoAblation(
+    el.geoAblationContainer,
+    result.geo_ablation,
+    result.geo_warnings,
+    result.selected_bandwidth_m,
+    {
+      verdictEl: el.geoVerdictSlot,
+      onRunGeoAblation: () => {
+        if (el.cfgGeoAblation) el.cfgGeoAblation.checked = true;
+        executeExperiment(false);
+      },
+    }
+  );
+  renderFeatureImportanceChart(el.featureContainer, result.feature_importances);
+
+  // Tab 2: Model Benchmark + Conditional Leakage Footnote
+  renderBenchmarkTable(el.benchmarkContainer, result.metrics, result.best_model);
   renderLeakageComparison(
     el.leakageBanner,
     result.metrics,
     result.leakage_comparison
   );
-  renderBenchmarkTable(el.benchmarkContainer, result.metrics, result.best_model);
-  renderGeoAblation(
-    el.geoAblationContainer,
-    result.geo_ablation,
-    result.geo_warnings,
-    result.selected_bandwidth_m
-  );
-  renderFeatureImportanceChart(el.featureContainer, result.feature_importances);
-  renderSparsityChart(el.sparsityContainer, result.sparsity_curve);
+
+  // Tab 3: Sensor Expansion (Ranked Sites + Sparsity Degradation Curve)
   renderPlacementTable(el.placementContainer, result.recommended_sensors, {
     onHover: (rank) => mapRenderer.highlightRecommendation(rank, false),
     onSelect: (rank) => {
@@ -532,12 +712,12 @@ function renderExperimentResult(result) {
       el.mapViewport.scrollIntoView({ behavior: "smooth", block: "nearest" });
     },
   });
-
-  el.badgeModels.textContent = String((result.metrics || []).length);
-  el.badgeGeoAblation.textContent = String((result.geo_ablation || []).length);
-  el.badgeFeatures.textContent = String((result.feature_importances || []).length);
-  el.badgeSparsity.textContent = String((result.sparsity_curve || []).length);
-  el.badgePlacement.textContent = String((result.recommended_sensors || []).length);
+  renderSparsityChart(el.sparsityContainer, result.sparsity_curve, result.best_model, {
+    onRunSparsity: () => {
+      if (el.cfgSparsity) el.cfgSparsity.checked = true;
+      executeExperiment(false);
+    },
+  });
 }
 
 async function executeExperiment(silentToast = false) {
@@ -550,13 +730,14 @@ async function executeExperiment(silentToast = false) {
     return;
   }
 
+  setConfigDirty(false);
   state.isRunning = true;
   el.btnRun.disabled = true;
   el.btnRun.classList.add("loading");
-  el.btnRun.querySelector(".btn-run-label").textContent = "Running Spatial CV & Kriging…";
+  el.btnRun.querySelector(".btn-run-label").textContent = "Running Spatial CV…";
   setMapOverlay(
     true,
-    `Running ${spec.models.length} model(s) on ${spec.target_variable} (${formatCvName(spec.cv_strategy)})…`,
+    `Interpolating ${spec.target_variable} (${formatCvName(spec.cv_strategy)})…`,
     true
   );
 
@@ -567,7 +748,7 @@ async function executeExperiment(silentToast = false) {
       showToast(result._staticNotice, "info");
     } else if (!silentToast) {
       showToast(
-        `Completed: ${formatModelName(result.best_model)} won on ${spec.target_variable} (${result.grid_predictions.length} grid cells).`,
+        `${formatModelName(result.best_model)} won on ${spec.target_variable} (${result.grid_predictions.length} cells).`,
         "success"
       );
     }
@@ -582,11 +763,11 @@ async function executeExperiment(silentToast = false) {
     state.isRunning = false;
     el.btnRun.disabled = false;
     el.btnRun.classList.remove("loading");
-    el.btnRun.querySelector(".btn-run-label").textContent = "Run Spatial Interpolation";
+    el.btnRun.querySelector(".btn-run-label").textContent = "Run Experiment";
   }
 }
 
-async function selectDatasetById(datasetId, autoRun = false) {
+async function selectDatasetById(datasetId, autoRun = true) {
   try {
     const summary = await getDataset(datasetId);
     state.activeDataset = summary;
@@ -610,8 +791,8 @@ function syncBackendModeUI() {
   const status = getApiStatus();
   const isStatic = status.mode === "static";
   if (el.btnBackendMode) {
-    el.btnBackendMode.classList.toggle("btn-mode-static", isStatic);
-    el.btnBackendMode.classList.toggle("btn-mode-live", !isStatic);
+    el.btnBackendMode.classList.toggle("mode-static", isStatic);
+    el.btnBackendMode.classList.toggle("mode-live", !isStatic);
   }
   if (el.backendModeLabel) {
     el.backendModeLabel.textContent = isStatic ? "Static Demo" : "Live API";
@@ -620,6 +801,9 @@ function syncBackendModeUI() {
     el.backendStatusText.textContent = isStatic
       ? `Static GitHub Pages Demo (${status.precomputedCount} precomputed Newcastle runs)`
       : `Live FastAPI (${status.baseUrl || window.location.origin})`;
+  }
+  if (el.drawerStaticNote) {
+    el.drawerStaticNote.hidden = !isStatic;
   }
   if (el.uploadStaticNotice) {
     el.uploadStaticNotice.hidden = !isStatic;
@@ -650,13 +834,14 @@ async function bootstrap() {
     populateExperimentForm(preferred);
 
     if (apiStatus.mode === "static") {
-      // Align initial selector with default precomputed spatial_block + KDE run
+      // Align initial controls with precomputed spatial_block + KDE bundle
       if (el.cfgCv) el.cfgCv.value = "spatial_block";
       if (el.cfgGeoMode) el.cfgGeoMode.value = "kde";
       if (el.cfgSparsity) el.cfgSparsity.checked = true;
+      syncCvControls();
+      syncGeoControls();
     }
 
-    // Run an immediate initial experiment so the workbench opens with a rich surface
     await executeExperiment(true);
   } catch (err) {
     setMapOverlay(true, `Unable to initialize backend: ${err.message}`, false);
@@ -664,12 +849,23 @@ async function bootstrap() {
   }
 }
 
-// Event Wiring: Topbar & Dataset Lifecycle
+// ============================================================================
+// Event Wiring: Header Selectors, Exports, Drawer Form, Map & Report Tabs
+// ============================================================================
+
+// Instant 1-click dataset & variable exploration
 el.datasetSelect.addEventListener("change", () => {
   const id = el.datasetSelect.value;
-  if (id) selectDatasetById(id, false);
+  if (id) selectDatasetById(id, true);
 });
 
+el.cfgVariable.addEventListener("change", () => {
+  if (state.activeDataset && el.cfgVariable.value) {
+    executeExperiment(true);
+  }
+});
+
+// Reset Newcastle Demo (in Drawer Data Quality tab)
 el.btnLoadDemo.addEventListener("click", async () => {
   el.btnLoadDemo.disabled = true;
   try {
@@ -681,6 +877,7 @@ el.btnLoadDemo.addEventListener("click", async () => {
     populateDatasetSelect();
     renderDiagnostics(demo);
     populateExperimentForm(demo);
+    closeDrawer();
     showToast("Loaded Newcastle Urban Observatory demo dataset.", "success");
     await executeExperiment(true);
   } catch (err) {
@@ -690,9 +887,10 @@ el.btnLoadDemo.addEventListener("click", async () => {
   }
 });
 
-// Exports
+// Exports (inside Header Export Popover)
 el.btnExportGeojson.addEventListener("click", async () => {
   if (!state.activeResult) return;
+  closeAllPopovers();
   el.btnExportGeojson.disabled = true;
   try {
     const fc = await getExperimentGeoJSON(state.activeResult.experiment_id);
@@ -708,6 +906,7 @@ el.btnExportGeojson.addEventListener("click", async () => {
 
 el.btnExportJson.addEventListener("click", () => {
   if (!state.activeResult) return;
+  closeAllPopovers();
   const fname = `sensingbee_experiment_${state.activeResult.experiment_id}.json`;
   triggerDownload(
     JSON.stringify(state.activeResult, null, 2),
@@ -717,15 +916,17 @@ el.btnExportJson.addEventListener("click", () => {
   showToast("Exported reproducible ExperimentSpec & Result JSON.", "success");
 });
 
-// Experiment Form Events
+// Drawer Experiment Form
 el.cfgCv.addEventListener("change", syncCvControls);
 el.cfgGeoMode.addEventListener("change", syncGeoControls);
+el.expForm.addEventListener("change", () => setConfigDirty(true));
 el.expForm.addEventListener("submit", (e) => {
   e.preventDefault();
+  closeDrawer();
   executeExperiment(false);
 });
 
-// Map Layer Tabs & Overlay Toggles
+// Floating Map Layer Tabs & Contextual KDE Select
 document.querySelectorAll(".layer-tab").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".layer-tab").forEach((b) => {
@@ -757,15 +958,18 @@ if (el.ovContours) {
     mapRenderer.setOverlay("contours", el.ovContours.checked)
   );
 }
-el.ovSensors.addEventListener("change", () =>
-  mapRenderer.setOverlay("sensors", el.ovSensors.checked)
-);
-el.ovAoaMask.addEventListener("change", () =>
-  mapRenderer.setOverlay("aoaMask", el.ovAoaMask.checked)
-);
-el.ovRecommended.addEventListener("change", () =>
-  mapRenderer.setOverlay("recommended", el.ovRecommended.checked)
-);
+el.ovSensors.addEventListener("change", () => {
+  mapRenderer.setOverlay("sensors", el.ovSensors.checked);
+  syncLegendKeysVisibility();
+});
+el.ovAoaMask.addEventListener("change", () => {
+  mapRenderer.setOverlay("aoaMask", el.ovAoaMask.checked);
+  syncLegendKeysVisibility();
+});
+el.ovRecommended.addEventListener("change", () => {
+  mapRenderer.setOverlay("recommended", el.ovRecommended.checked);
+  syncLegendKeysVisibility();
+});
 el.ovBoundary.addEventListener("change", () =>
   mapRenderer.setOverlay("boundary", el.ovBoundary.checked)
 );
@@ -774,7 +978,7 @@ el.btnZoomIn.addEventListener("click", () => mapRenderer.zoomBy(1.3));
 el.btnZoomOut.addEventListener("click", () => mapRenderer.zoomBy(1 / 1.3));
 el.btnResetView.addEventListener("click", () => mapRenderer.resetView());
 
-// Analytics Tabs
+// Calm 3-Tab Editorial Report Switching
 document.querySelectorAll(".analytics-tab").forEach((tab) => {
   tab.addEventListener("click", () => {
     const target = tab.dataset.tab;
@@ -793,8 +997,13 @@ document.querySelectorAll(".analytics-tab").forEach((tab) => {
   });
 });
 
-// Upload Dataset Modal & Drag/Drop Support
+// ============================================================================
+// Upload Dataset & Backend Connection Modals
+// ============================================================================
+
 function openUploadModal() {
+  closeDrawer();
+  closeAllPopovers();
   syncBackendModeUI();
   el.uploadError.hidden = true;
   el.uploadError.textContent = "";
@@ -807,6 +1016,7 @@ function closeUploadModal() {
 }
 
 function openBackendModal() {
+  closeAllPopovers();
   syncBackendModeUI();
   const status = getApiStatus();
   if (el.backendUrlInput) {
@@ -892,8 +1102,11 @@ el.btnCancelUpload.addEventListener("click", closeUploadModal);
 el.uploadModal.addEventListener("click", (e) => {
   if (e.target === el.uploadModal) closeUploadModal();
 });
+
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    closeAllPopovers();
+    if (state.drawerOpen) closeDrawer();
     if (!el.uploadModal.hidden) closeUploadModal();
     if (el.backendModal && !el.backendModal.hidden) closeBackendModal();
   }
@@ -904,7 +1117,7 @@ function wireDropzone(fileInput, labelEl, defaultTitle) {
   const updateLabel = () => {
     const file = fileInput.files && fileInput.files[0];
     if (file) {
-      labelEl.innerHTML = `<strong>${file.name.replaceAll("<", "&lt;")}</strong><span>${(file.size / 1024).toFixed(1)} KB selected</span>`;
+      labelEl.innerHTML = `<strong>${escapeHtml(file.name)}</strong><span>${(file.size / 1024).toFixed(1)} KB selected</span>`;
     } else {
       labelEl.innerHTML = `<strong>${defaultTitle}</strong>`;
     }
