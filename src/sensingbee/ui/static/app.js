@@ -118,6 +118,7 @@ const el = {
   mapSpinner: document.getElementById("map-spinner"),
   mapOverlayMessage: document.getElementById("map-overlay-message"),
 
+  ovContours: document.getElementById("ov-contours"),
   ovSensors: document.getElementById("ov-sensors"),
   ovAoaMask: document.getElementById("ov-aoa-mask"),
   ovRecommended: document.getElementById("ov-recommended"),
@@ -743,6 +744,19 @@ el.kdeLayerSelect.addEventListener("change", () => {
   mapRenderer.setKdeLayer(el.kdeLayerSelect.value);
 });
 
+document.querySelectorAll(".render-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".render-mode-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    mapRenderer.setRenderStyle(btn.dataset.renderStyle);
+  });
+});
+
+if (el.ovContours) {
+  el.ovContours.addEventListener("change", () =>
+    mapRenderer.setOverlay("contours", el.ovContours.checked)
+  );
+}
 el.ovSensors.addEventListener("change", () =>
   mapRenderer.setOverlay("sensors", el.ovSensors.checked)
 );

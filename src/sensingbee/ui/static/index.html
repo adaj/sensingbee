@@ -384,7 +384,21 @@
           </div>
 
           <div class="map-toolbar-right">
+            <div class="render-mode-group" role="group" aria-label="Surface rendering style">
+              <button type="button" class="render-mode-btn active" data-render-style="contour" title="Smooth filled contour plot (contourf) clipped to city polygon">
+                Contour
+              </button>
+              <button type="button" class="render-mode-btn" data-render-style="grid" title="Discrete metric grid cells">
+                Grid
+              </button>
+            </div>
+
             <div class="overlay-toggles" aria-label="Map overlays">
+              <label class="chip-toggle">
+                <input type="checkbox" id="ov-contours" checked />
+                <span class="dot dot-contour"></span>
+                <span>Isolines</span>
+              </label>
               <label class="chip-toggle">
                 <input type="checkbox" id="ov-sensors" checked />
                 <span class="dot dot-sensor"></span>
