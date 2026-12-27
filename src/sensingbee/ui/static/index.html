@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SensingBee v2 — Uncertainty-Aware Urban Spatial Interpolation</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Top Navigation Header -->
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 32 32" fill="none">
+          <polygon points="16,2 28,9 28,23 16,30 4,23 4,9" fill="#0f172a" stroke="#f59e0b" stroke-width="2" />
+          <circle cx="16" cy="11" r="2.4" fill="#fbbf24" />
+          <circle cx="10.5" cy="19.5" r="2.2" fill="#38bdf8" />
+          <circle cx="21.5" cy="19.5" r="2.2" fill="#34d399" />
+          <path d="M16 11L10.5 19.5M16 11L21.5 19.5M10.5 19.5L21.5 19.5" stroke="#e2e8f0" stroke-width="1.2" stroke-opacity="0.7" />
+        </svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-title-row">
+          <h1>SensingBee</h1>
+          <span class="version-badge">v2.0</span>
+        </div>
+        <span class="brand-subtitle">Uncertainty-Aware Spatial Interpolation Workbench</span>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <button type="button" id="btn-backend-mode" class="btn btn-mode btn-mode-live" title="View or configure Live FastAPI backend connection">
+        <span class="mode-dot" aria-hidden="true"></span>
+        <span id="backend-mode-label">Live API</span>
+      </button>
+
+      <div class="dataset-selector-group">
+        <label for="dataset-select" class="sr-only">Active Dataset</label>
+        <span class="control-label">Dataset</span>
+        <select id="dataset-select" class="select-compact" aria-label="Active dataset"></select>
+      </div>
+
+      <button type="button" id="btn-load-demo" class="btn btn-secondary" title="Load or reset the built-in Newcastle Urban Observatory benchmark dataset">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+        </svg>
+        <span>Newcastle Demo</span>
+      </button>
+
+      <button type="button" id="btn-open-upload" class="btn btn-secondary" title="Upload custom CSV and GeoJSON sensor data">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="17 8 12 3 7 8" />
+          <line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+        <span>Upload Dataset</span>
+      </button>
+
+      <div class="topbar-divider" aria-hidden="true"></div>
+
+      <button type="button" id="btn-export-geojson" class="btn btn-outline" disabled title="Download interpolated grid, sensor residuals, and recommended locations as RFC 7946 GeoJSON">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        <span>GeoJSON</span>
+      </button>
+
+      <button type="button" id="btn-export-json" class="btn btn-outline" disabled title="Download reproducible ExperimentSpec and full ExperimentResult JSON">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="16" y1="13" x2="8" y2="13" />
+          <line x1="16" y1="17" x2="8" y2="17" />
+        </svg>
+        <span>Spec / JSON</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Two-Column Scientific Workbench -->
+  <div class="workbench">
+    <!-- Left Sidebar -->
+    <aside class="sidebar" aria-label="Dataset diagnostics and experiment configuration">
+      <!-- Section 1: Data Quality Diagnostics -->
+      <details class="card accordion" open>
+        <summary class="accordion-header">
+          <div class="accordion-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+            </svg>
+            <span>Data Quality Diagnostics</span>
+          </div>
+          <span class="accordion-chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="accordion-body" id="diagnostics-panel">
+          <div class="diag-dataset-meta">
+            <div class="diag-name" id="diag-dataset-name">Loading dataset…</div>
+            <div class="diag-crs-pills">
+              <span class="pill pill-mono" id="diag-crs-metric" title="Auto-estimated metric UTM CRS">—</span>
+              <span class="pill pill-neutral" id="diag-crs-source" title="Source coordinate system">—</span>
+            </div>
+          </div>
+
+          <div class="diag-grid">
+            <div class="diag-stat">
+              <span class="diag-label">Sensors</span>
+              <span class="diag-value mono" id="diag-sensors">—</span>
+            </div>
+            <div class="diag-stat">
+              <span class="diag-label">Samples</span>
+              <span class="diag-value mono" id="diag-samples">—</span>
+            </div>
+            <div class="diag-stat">
+              <span class="diag-label">Median Spacing</span>
+              <span class="diag-value mono" id="diag-median-spacing">—</span>
+            </div>
+            <div class="diag-stat">
+              <span class="diag-label">Max Gap</span>
+              <span class="diag-value mono" id="diag-max-spacing">—</span>
+            </div>
+            <div class="diag-stat">
+              <span class="diag-label">Suspect Readings</span>
+              <span class="diag-value mono" id="diag-suspect">—</span>
+            </div>
+            <div class="diag-stat">
+              <span class="diag-label">Outliers Flagged</span>
+              <span class="diag-value mono" id="diag-outliers">—</span>
+            </div>
+          </div>
+
+          <div class="diag-bbox-row">
+            <span class="diag-label">WGS84 Extent</span>
+            <span class="mono diag-bbox" id="diag-bbox">—</span>
+          </div>
+
+          <div id="diag-warnings" class="diag-warnings"></div>
+        </div>
+      </details>
+
+      <!-- Section 2: Experiment Configuration Form -->
+      <details class="card accordion" open>
+        <summary class="accordion-header">
+          <div class="accordion-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <span>Experiment Configuration</span>
+          </div>
+          <span class="accordion-chevron" aria-hidden="true"></span>
+        </summary>
+
+        <form id="experiment-form" class="accordion-body config-form">
+          <div class="form-group">
+            <label for="cfg-variable">Target Variable</label>
+            <select id="cfg-variable" name="target_variable" required></select>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-timestamp">Timestamp Snapshot</label>
+            <select id="cfg-timestamp" name="timestamp"></select>
+          </div>
+
+          <fieldset class="form-fieldset">
+            <legend>Interpolation Models</legend>
+            <div class="model-checklist" id="cfg-models">
+              <label class="model-option">
+                <input type="checkbox" name="models" value="idw" checked />
+                <span class="model-option-text">
+                  <strong>IDW</strong>
+                  <small>Inverse Distance Weighting baseline</small>
+                </span>
+              </label>
+              <label class="model-option">
+                <input type="checkbox" name="models" value="ordinary_kriging" checked />
+                <span class="model-option-text">
+                  <strong>Ordinary Kriging</strong>
+                  <small>Empirical variogram geostatistics</small>
+                </span>
+              </label>
+              <label class="model-option">
+                <input type="checkbox" name="models" value="rfsi" checked />
+                <span class="model-option-text">
+                  <strong>RFSI</strong>
+                  <small>Random Forest Spatial Interpolation</small>
+                </span>
+              </label>
+              <label class="model-option">
+                <input type="checkbox" name="models" value="hist_gb" />
+                <span class="model-option-text">
+                  <strong>HistGB Spatial</strong>
+                  <small>Gradient boosting on spatial + urban covariates</small>
+                </span>
+              </label>
+              <label class="model-option">
+                <input type="checkbox" name="models" value="regression_kriging" checked />
+                <span class="model-option-text">
+                  <strong>Regression Kriging</strong>
+                  <small>ML trend + residual Ordinary Kriging</small>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="cfg-cv">CV Strategy</label>
+              <select id="cfg-cv" name="cv_strategy">
+                <option value="loso" selected>LOSO (Spatial)</option>
+                <option value="spatial_block">Spatial Block CV</option>
+                <option value="random_kfold">Random K-Fold (Ablation)</option>
+              </select>
+            </div>
+            <div class="form-group" id="cfg-nsplits-wrap">
+              <label for="cfg-nsplits">CV Folds</label>
+              <input type="number" id="cfg-nsplits" name="n_splits" min="2" max="20" step="1" value="5" />
+            </div>
+          </div>
+
+          <fieldset class="form-fieldset">
+            <legend>Geohunter Geography &amp; KDE</legend>
+            <div class="geo-controls-stack">
+              <div class="form-group">
+                <label for="cfg-geo-mode">Geographic Feature Mode</label>
+                <select id="cfg-geo-mode" name="geo_feature_mode">
+                  <option value="kde" selected>KDE Density (points/km&sup2;)</option>
+                  <option value="cell_count">Cell Count (sjoin)</option>
+                  <option value="fake_map_control">Fake Map Control (Placebo)</option>
+                  <option value="none">No Geography</option>
+                </select>
+              </div>
+
+              <div class="form-row-2" id="cfg-kde-params-row">
+                <div class="form-group">
+                  <label for="cfg-kde-kernel">KDE Kernel</label>
+                  <select id="cfg-kde-kernel" name="kde_kernel">
+                    <option value="gaussian" selected>Gaussian</option>
+                    <option value="quartic">Quartic</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="cfg-kde-bandwidths">Bandwidths (m)</label>
+                  <input type="text" id="cfg-kde-bandwidths" name="kde_bandwidths_m" value="100, 300, 1000" placeholder="100, 300, 1000" />
+                </div>
+              </div>
+
+              <div class="toggle-list">
+                <label class="toggle-row" id="cfg-tune-nested-row">
+                  <span class="toggle-label">Nested Spatial CV bandwidth tuning</span>
+                  <input type="checkbox" id="cfg-tune-nested" class="toggle-input" checked />
+                  <span class="toggle-switch" aria-hidden="true"></span>
+                </label>
+                <label class="toggle-row">
+                  <span class="toggle-label">Run Geo Ablation (KDE vs. Count vs. Fake Map)</span>
+                  <input type="checkbox" id="cfg-geo-ablation" class="toggle-input" checked />
+                  <span class="toggle-switch" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="form-fieldset">
+            <legend>Features &amp; Scientific Controls</legend>
+            <div class="toggle-list">
+              <label class="toggle-row">
+                <span class="toggle-label">Cross-sensor auxiliary features</span>
+                <input type="checkbox" id="cfg-cross-sensor" class="toggle-input" checked />
+                <span class="toggle-switch" aria-hidden="true"></span>
+              </label>
+              <label class="toggle-row">
+                <span class="toggle-label">Urban context covariates</span>
+                <input type="checkbox" id="cfg-urban" class="toggle-input" checked />
+                <span class="toggle-switch" aria-hidden="true"></span>
+              </label>
+              <label class="toggle-row">
+                <span class="toggle-label">Remove outliers &amp; suspects</span>
+                <input type="checkbox" id="cfg-remove-outliers" class="toggle-input" checked />
+                <span class="toggle-switch" aria-hidden="true"></span>
+              </label>
+              <label class="toggle-row">
+                <span class="toggle-label">Run sparsity stress-test</span>
+                <input type="checkbox" id="cfg-sparsity" class="toggle-input" />
+                <span class="toggle-switch" aria-hidden="true"></span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="cfg-grid-res">Grid Res. (m)</label>
+              <input type="number" id="cfg-grid-res" min="100" max="5000" step="50" value="500" />
+            </div>
+            <div class="form-group">
+              <label for="cfg-k-neighbors">k-Neighbors</label>
+              <input type="number" id="cfg-k-neighbors" min="2" max="30" step="1" value="6" />
+            </div>
+          </div>
+
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="cfg-confidence">Confidence (%)</label>
+              <input type="number" id="cfg-confidence" min="50" max="99" step="1" value="90" />
+            </div>
+            <div class="form-group">
+              <label for="cfg-suggestions">New Sensors</label>
+              <input type="number" id="cfg-suggestions" min="0" max="25" step="1" value="5" />
+            </div>
+          </div>
+
+          <button type="submit" id="btn-run-experiment" class="btn btn-primary btn-run">
+            <span class="btn-spinner" aria-hidden="true"></span>
+            <span class="btn-run-label">Run Spatial Interpolation</span>
+          </button>
+        </form>
+      </details>
+    </aside>
+
+    <!-- Main Right Workspace -->
+    <main class="workspace">
+      <!-- Executive Summary Strip -->
+      <section class="summary-strip" id="summary-strip" aria-label="Experiment summary metrics">
+        <div class="kpi-card">
+          <span class="kpi-label">Winning Model</span>
+          <div class="kpi-value-row">
+            <span class="kpi-value" id="kpi-best-model">—</span>
+            <span class="badge badge-emerald" id="kpi-best-r2" hidden>R² —</span>
+          </div>
+          <span class="kpi-sub mono" id="kpi-best-rmse">Run an experiment to inspect results</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Conformal Coverage (PICP)</span>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="kpi-picp">—</span>
+            <span class="kpi-target" id="kpi-target-ci"></span>
+          </div>
+          <span class="kpi-sub mono" id="kpi-mpiw">Mean interval width: —</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Area of Applicability (AoA)</span>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="kpi-aoa-coverage">—</span>
+          </div>
+          <span class="kpi-sub mono" id="kpi-aoa-threshold">DI threshold: —</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Interpolated Field &amp; Bandwidth</span>
+          <div class="kpi-value-row">
+            <span class="kpi-value mono" id="kpi-grid-cells">—</span>
+            <span class="badge badge-teal" id="kpi-bandwidth" hidden>h* —</span>
+          </div>
+          <span class="kpi-sub mono" id="kpi-timestamp-used">Snapshot: —</span>
+        </div>
+      </section>
+
+      <!-- Summary Notes & Geo Warnings Ribbons -->
+      <div class="notes-ribbon" id="summary-notes" hidden></div>
+      <div class="geo-warnings-ribbon" id="geo-warnings-ribbon" hidden></div>
+
+      <!-- Interactive Geospatial Map Panel -->
+      <section class="card map-card" aria-label="Interactive geospatial interpolation map">
+        <div class="map-toolbar">
+          <div class="map-toolbar-left">
+            <div class="layer-tabs" role="tablist" aria-label="Map surface layer">
+              <button type="button" class="layer-tab active" data-layer="prediction" role="tab" aria-selected="true">
+                Predicted Surface
+              </button>
+              <button type="button" class="layer-tab" data-layer="uncertainty" role="tab" aria-selected="false">
+                Uncertainty Width (CI)
+              </button>
+              <button type="button" class="layer-tab" data-layer="aoa" role="tab" aria-selected="false">
+                Area of Applicability (AoA)
+              </button>
+              <button type="button" class="layer-tab" data-layer="kde" role="tab" aria-selected="false">
+                KDE Density (pts/km&sup2;)
+              </button>
+            </div>
+            <div class="kde-layer-select-wrap" id="kde-layer-select-wrap" hidden>
+              <label for="kde-layer-select" class="sr-only">KDE Category Layer</label>
+              <select id="kde-layer-select" class="select-kde-layer" aria-label="KDE category layer"></select>
+            </div>
+          </div>
+
+          <div class="map-toolbar-right">
+            <div class="overlay-toggles" aria-label="Map overlays">
+              <label class="chip-toggle">
+                <input type="checkbox" id="ov-sensors" checked />
+                <span class="dot dot-sensor"></span>
+                <span>Sensors</span>
+              </label>
+              <label class="chip-toggle">
+                <input type="checkbox" id="ov-aoa-mask" checked />
+                <span class="dot dot-aoa"></span>
+                <span>AoA Mask</span>
+              </label>
+              <label class="chip-toggle">
+                <input type="checkbox" id="ov-recommended" checked />
+                <span class="dot dot-rec"></span>
+                <span>New Sensors</span>
+              </label>
+              <label class="chip-toggle">
+                <input type="checkbox" id="ov-boundary" checked />
+                <span class="dot dot-boundary"></span>
+                <span>City Boundary</span>
+              </label>
+            </div>
+
+            <div class="zoom-controls">
+              <button type="button" id="map-zoom-in" class="icon-btn" title="Zoom in" aria-label="Zoom in">+</button>
+              <button type="button" id="map-zoom-out" class="icon-btn" title="Zoom out" aria-label="Zoom out">&minus;</button>
+              <button type="button" id="map-reset-view" class="icon-btn" title="Reset map view" aria-label="Reset view">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="map-viewport" id="map-viewport">
+          <canvas id="spatial-map-canvas" aria-label="Spatial interpolation canvas"></canvas>
+
+          <!-- Floating Hover Tooltip -->
+          <div id="map-tooltip" class="map-tooltip" hidden></div>
+
+          <!-- Floating Scale Bar -->
+          <div id="map-scale-bar" class="map-scale-bar" hidden>
+            <div class="scale-label mono" id="map-scale-label">1 km</div>
+            <div class="scale-line" id="map-scale-line"></div>
+          </div>
+
+          <!-- Floating Colorbar Legend -->
+          <div id="map-legend" class="map-legend" hidden>
+            <div class="legend-title" id="legend-title">Predicted Value</div>
+            <div class="legend-bar-wrap">
+              <canvas id="legend-gradient-canvas" width="200" height="12"></canvas>
+              <div id="legend-aoa-marker" class="legend-aoa-marker" hidden title="Area of Applicability DI threshold"></div>
+            </div>
+            <div class="legend-ticks mono">
+              <span id="legend-min">—</span>
+              <span id="legend-mid">—</span>
+              <span id="legend-max">—</span>
+            </div>
+            <div class="legend-keys">
+              <span class="legend-key"><i class="key-swatch key-sensor"></i>Sensor</span>
+              <span class="legend-key"><i class="key-swatch key-rec"></i>Suggested</span>
+              <span class="legend-key"><i class="key-swatch key-hatch"></i>Outside AoA</span>
+            </div>
+          </div>
+
+          <!-- Map Loading / Empty Overlay -->
+          <div id="map-overlay-state" class="map-overlay-state">
+            <div class="overlay-card">
+              <div class="overlay-spinner" id="map-spinner"></div>
+              <div class="overlay-message" id="map-overlay-message">Initializing Newcastle Urban Observatory demo…</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Scientific Diagnostics & Analytics Card -->
+      <section class="card analytics-card" aria-label="Scientific evaluation and diagnostics">
+        <div class="analytics-tabs" role="tablist">
+          <button type="button" class="analytics-tab active" data-tab="benchmark" role="tab" aria-selected="true">
+            Model Benchmark
+            <span class="tab-badge" id="badge-models">0</span>
+          </button>
+          <button type="button" class="analytics-tab" data-tab="geo-ablation" role="tab" aria-selected="false">
+            Geo Ablation (Geohunter Control)
+            <span class="tab-badge" id="badge-geo-ablation">0</span>
+          </button>
+          <button type="button" class="analytics-tab" data-tab="features" role="tab" aria-selected="false">
+            Feature Importance
+            <span class="tab-badge" id="badge-features">0</span>
+          </button>
+          <button type="button" class="analytics-tab" data-tab="sparsity" role="tab" aria-selected="false">
+            Sparsity Stress-Test
+            <span class="tab-badge" id="badge-sparsity">0</span>
+          </button>
+          <button type="button" class="analytics-tab" data-tab="placement" role="tab" aria-selected="false">
+            Sensor Placement
+            <span class="tab-badge" id="badge-placement">0</span>
+          </button>
+        </div>
+
+        <div class="analytics-body">
+          <!-- Tab 1: Model Benchmark + Leakage Comparison -->
+          <div class="tab-pane active" id="pane-benchmark" role="tabpanel">
+            <div id="leakage-banner" class="leakage-banner" hidden></div>
+            <div id="benchmark-table-container" class="table-scroll">
+              <div class="empty-state">Run an experiment to compare spatial interpolation models.</div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Geo Ablation (Geohunter Placebo Control) -->
+          <div class="tab-pane" id="pane-geo-ablation" role="tabpanel" hidden>
+            <div id="geo-ablation-container">
+              <div class="empty-state">
+                Enable <strong>Run Geo Ablation (KDE vs. Count vs. Fake Map)</strong> in the sidebar to verify whether urban geography yields genuine gains over a spatially-autocorrelated Fake Map placebo.
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Feature Importance -->
+          <div class="tab-pane" id="pane-features" role="tabpanel" hidden>
+            <div id="feature-importance-container">
+              <div class="empty-state">Feature importances will appear after running a tree-based or hybrid model.</div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Sparsity Degradation Curve -->
+          <div class="tab-pane" id="pane-sparsity" role="tabpanel" hidden>
+            <div id="sparsity-chart-container">
+              <div class="empty-state">
+                Enable <strong>Run sparsity stress-test</strong> in the sidebar to evaluate RMSE degradation as sensors are subsampled (100% &rarr; 25%).
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: Recommended Sensor Placement -->
+          <div class="tab-pane" id="pane-placement" role="tabpanel" hidden>
+            <div id="placement-table-container" class="table-scroll">
+              <div class="empty-state">Recommended monitoring locations will appear here after running an experiment.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Upload Dataset Modal -->
+  <div id="upload-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h2 id="upload-modal-title">Upload Custom Sensor Dataset</h2>
+          <p class="modal-subtitle">Files are read locally in your browser and transmitted as structured JSON payloads.</p>
+        </div>
+        <button type="button" id="btn-close-upload" class="icon-btn" aria-label="Close modal">&times;</button>
+      </div>
+
+      <form id="upload-form" class="modal-body">
+        <div id="upload-static-notice" class="static-mode-notice" hidden>
+          <div>
+            <strong>Static GitHub Pages Demo Mode:</strong> Custom CSV/GeoJSON uploads require a live SensingBee FastAPI backend.
+          </div>
+          <button type="button" id="btn-upload-connect-live" class="btn btn-secondary btn-xs">Connect Live Backend</button>
+        </div>
+
+        <div class="form-group">
+          <label for="up-name">Dataset Name <span class="req">*</span></label>
+          <input type="text" id="up-name" placeholder="e.g., London Air Quality Network" required maxlength="120" />
+        </div>
+
+        <div class="form-group">
+          <label for="up-samples">Observations CSV (<code>samples.csv</code>) <span class="req">*</span></label>
+          <div class="dropzone" data-input="up-samples">
+            <input type="file" id="up-samples" accept=".csv,text/csv" required />
+            <div class="dropzone-label" id="up-samples-label">
+              <strong>Choose or drop samples.csv</strong>
+              <span>Columns: Variable, Sensor Name, Timestamp, Value</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="up-sensors">Sensor Coordinates (<code>sensors.csv</code> or <code>sensors.geojson</code>) <span class="req">*</span></label>
+          <div class="dropzone" data-input="up-sensors">
+            <input type="file" id="up-sensors" accept=".csv,.geojson,.json,application/geo+json,text/csv" required />
+            <div class="dropzone-label" id="up-sensors-label">
+              <strong>Choose or drop sensors.csv or sensors.geojson</strong>
+              <span>CSV (Sensor Name, lon, lat) or GeoJSON Point FeatureCollection</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="up-city">City Boundary (<code>city.geojson</code>, optional)</label>
+            <div class="dropzone dropzone-compact" data-input="up-city">
+              <input type="file" id="up-city" accept=".geojson,.json,application/geo+json" />
+              <div class="dropzone-label" id="up-city-label">
+                <strong>Optional Polygon GeoJSON</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="up-resample">Temporal Resampling (optional)</label>
+            <select id="up-resample">
+              <option value="">None (use raw timestamps)</option>
+              <option value="h">Hourly (h)</option>
+              <option value="D">Daily (D)</option>
+              <option value="W">Weekly (W)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="upload-error" class="form-error" hidden></div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-upload" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="btn-submit-upload" class="btn btn-primary">Upload &amp; Validate</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Backend Connection Modal (Hybrid Static / Live Mode) -->
+  <div id="backend-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="backend-modal-title">
+    <div class="modal-dialog modal-dialog-compact">
+      <div class="modal-header">
+        <div>
+          <h2 id="backend-modal-title">Backend Connection</h2>
+          <p class="modal-subtitle">Run interactively with precomputed static data on GitHub Pages, or connect a live SensingBee FastAPI server for custom uploads &amp; live re-training.</p>
+        </div>
+        <button type="button" id="btn-close-backend" class="icon-btn" aria-label="Close modal">&times;</button>
+      </div>
+
+      <form id="backend-form" class="modal-body">
+        <div class="backend-status-box" id="backend-status-box">
+          Current mode: <strong id="backend-status-text">Checking…</strong>
+        </div>
+
+        <div class="form-group">
+          <label for="backend-url-input">Live FastAPI Base URL</label>
+          <input type="url" id="backend-url-input" placeholder="http://127.0.0.1:8000" />
+          <span class="field-hint">Start locally with <code>PYTHONPATH=src python3 -m sensingbee.api.app</code> or point to a hosted Space/server with CORS enabled.</span>
+        </div>
+
+        <div id="backend-error" class="form-error" hidden></div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-use-static-mode" class="btn btn-secondary">Use Static Demo</button>
+          <button type="submit" id="btn-connect-live" class="btn btn-primary">Connect Live API</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
