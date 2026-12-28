@@ -19,7 +19,13 @@ from sensingbee.geo import (
     ensure_metric_crs,
     extract_urban_features,
 )
-from sensingbee.schemas import DatasetSummary, DatasetUploadRequest
+from sensingbee.schemas import (
+    ALLOWED_RESAMPLE_FREQS,
+    DatasetSummary,
+    DatasetUploadRequest,
+)
+
+MAX_CSV_ROWS: int = 500_000
 
 
 SAMPLE_COLUMNS: tuple[str, ...] = (
@@ -78,6 +84,7 @@ def detect_outliers_mask(
     arr = np.asarray(values, dtype=float)
     mask = np.zeros(len(arr), dtype=bool)
     finite = np.isfinite(arr)
+    mask[~finite] = True
     if int(np.sum(finite)) < 5:
         return mask
 
@@ -152,16 +159,32 @@ def _normalize_samples_df(
             f"Found columns: {list(df.columns)}"
         )
 
+    if len(df) > MAX_CSV_ROWS:
+        raise ValueError(
+            f"Samples CSV contains {len(df):,} rows, exceeding maximum limit ({MAX_CSV_ROWS:,})."
+        )
+    if resample_freq is not None:
+        freq_clean = str(resample_freq).strip()
+        if freq_clean and freq_clean not in ALLOWED_RESAMPLE_FREQS:
+            raise ValueError(
+                f"Unsupported resample_freq {resample_freq!r}. Allowed: {sorted(ALLOWED_RESAMPLE_FREQS)}"
+            )
+        resample_freq = freq_clean or None
+
+    # Drop missing Variable / Sensor Name BEFORE converting to str (prevents pandas 2.x literal 'nan')
+    valid_str_mask = df[var_col].notna() & df[sensor_col].notna()
+    df_valid = df.loc[valid_str_mask].copy()
+
     out = pd.DataFrame(
         {
-            "Variable": df[var_col].astype(str).str.strip(),
-            "Sensor Name": df[sensor_col].astype(str).str.strip(),
-            "Timestamp": pd.to_datetime(df[ts_col], errors="coerce"),
-            "Value": pd.to_numeric(df[val_col], errors="coerce"),
+            "Variable": df_valid[var_col].astype(str).str.strip(),
+            "Sensor Name": df_valid[sensor_col].astype(str).str.strip(),
+            "Timestamp": pd.to_datetime(df_valid[ts_col], errors="coerce"),
+            "Value": pd.to_numeric(df_valid[val_col], errors="coerce"),
             "suspect": (
-                _parse_bool_series(df[suspect_col])
+                _parse_bool_series(df_valid[suspect_col])
                 if suspect_col is not None
-                else pd.Series(False, index=df.index, dtype=bool)
+                else pd.Series(False, index=df_valid.index, dtype=bool)
             ),
         }
     )
@@ -171,7 +194,13 @@ def _normalize_samples_df(
         out["Timestamp"] = out["Timestamp"].dt.tz_convert("UTC").dt.tz_localize(None)
 
     out = out.dropna(subset=["Variable", "Sensor Name", "Timestamp", "Value"]).copy()
-    out = out[(out["Variable"] != "") & (out["Sensor Name"] != "")].copy()
+    out = out[np.isfinite(out["Value"].to_numpy(dtype=float))].copy()
+    out = out[
+        (out["Variable"] != "")
+        & (out["Sensor Name"] != "")
+        & (out["Variable"].str.lower() != "nan")
+        & (out["Sensor Name"].str.lower() != "nan")
+    ].copy()
 
     if resample_freq:
         out = (
@@ -190,9 +219,32 @@ def _normalize_samples_df(
     return out
 
 
+def _validate_lon_lat(work: pd.DataFrame, source_label: str) -> pd.DataFrame:
+    """Validate finite WGS84 longitude/latitude coordinates in range."""
+    lons = work["lon"].to_numpy(dtype=float)
+    lats = work["lat"].to_numpy(dtype=float)
+    finite_mask = np.isfinite(lons) & np.isfinite(lats)
+    if not np.all(finite_mask):
+        raise ValueError(
+            f"{source_label} contains non-finite (NaN/Inf) longitude or latitude values."
+        )
+    in_bounds = (lons >= -180.0) & (lons <= 180.0) & (lats >= -90.0) & (lats <= 90.0)
+    if not np.all(in_bounds):
+        raise ValueError(
+            f"{source_label} contains out-of-range coordinates (require lon in [-180, 180], lat in [-90, 90])."
+        )
+    if len(work) == 0:
+        raise ValueError(f"{source_label} contains no valid sensors.")
+    return work
+
+
 def _parse_sensors_from_csv(csv_text: str) -> gpd.GeoDataFrame:
     """Parse sensors CSV with flexible longitude/latitude column names."""
     df = pd.read_csv(io.StringIO(csv_text))
+    if len(df) > MAX_CSV_ROWS:
+        raise ValueError(
+            f"Sensors CSV contains {len(df):,} rows, exceeding maximum limit ({MAX_CSV_ROWS:,})."
+        )
     name_col = _find_column(
         df.columns, ["Sensor Name", "sensor_name", "name", "id", "station_id"]
     )
@@ -210,33 +262,36 @@ def _parse_sensors_from_csv(csv_text: str) -> gpd.GeoDataFrame:
             f"and lat/latitude (or Sensor Centroid Latitude). Found: {list(df.columns)}"
         )
 
+    df_valid = df.loc[df[name_col].notna()].copy()
     work = pd.DataFrame(
         {
-            "Sensor Name": df[name_col].astype(str).str.strip(),
-            "lon": pd.to_numeric(df[lon_col], errors="coerce"),
-            "lat": pd.to_numeric(df[lat_col], errors="coerce"),
+            "Sensor Name": df_valid[name_col].astype(str).str.strip(),
+            "lon": pd.to_numeric(df_valid[lon_col], errors="coerce"),
+            "lat": pd.to_numeric(df_valid[lat_col], errors="coerce"),
         }
     )
 
     elev_col = _find_column(
-        df.columns, ["elevation_m", "Ground Height Above Sea Level", "elevation"]
+        df_valid.columns, ["elevation_m", "Ground Height Above Sea Level", "elevation"]
     )
     if elev_col is not None:
-        work["elevation_m"] = pd.to_numeric(df[elev_col], errors="coerce")
+        work["elevation_m"] = pd.to_numeric(df_valid[elev_col], errors="coerce")
 
     height_col = _find_column(
-        df.columns, ["sensor_height_m", "Sensor Height Above Ground"]
+        df_valid.columns, ["sensor_height_m", "Sensor Height Above Ground"]
     )
     if height_col is not None:
-        work["sensor_height_m"] = pd.to_numeric(df[height_col], errors="coerce")
+        work["sensor_height_m"] = pd.to_numeric(df_valid[height_col], errors="coerce")
 
-    broker_col = _find_column(df.columns, ["broker", "Broker Name"])
+    broker_col = _find_column(df_valid.columns, ["broker", "Broker Name"])
     if broker_col is not None:
-        work["broker"] = df[broker_col].astype(str)
+        work["broker"] = df_valid[broker_col].fillna("").astype(str)
 
-    work = work.dropna(subset=["Sensor Name", "lon", "lat"]).drop_duplicates(
-        subset=["Sensor Name"], keep="first"
-    )
+    work = work[
+        (work["Sensor Name"] != "") & (work["Sensor Name"].str.lower() != "nan")
+    ].drop_duplicates(subset=["Sensor Name"], keep="first")
+    work = _validate_lon_lat(work, "Sensors CSV")
+
     geom = shapely.points(work["lon"].to_numpy(dtype=float), work["lat"].to_numpy(dtype=float))
     gdf = gpd.GeoDataFrame(work, geometry=geom, crs="EPSG:4326")
     return gdf.set_index("Sensor Name")
@@ -249,19 +304,33 @@ def _parse_sensors_from_geojson(geojson_obj: dict[str, Any]) -> gpd.GeoDataFrame
         raise ValueError("sensors_geojson must be a non-empty GeoJSON FeatureCollection.")
 
     gdf = gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
+    gdf = gdf[~gdf.geometry.is_empty & gdf.geometry.notna()].copy()
+    if len(gdf) == 0:
+        raise ValueError("sensors_geojson contains no valid geometries.")
+
+    non_point_types = set(gdf.geometry.geom_type.unique()) - {"Point"}
+    if non_point_types:
+        raise ValueError(
+            f"sensors_geojson must contain only Point geometries, found: {sorted(non_point_types)}."
+        )
+
     name_col = _find_column(
         gdf.columns, ["Sensor Name", "sensor_name", "name", "id", "station_id"]
     )
     if name_col is None:
         gdf["Sensor Name"] = [f"sensor_{i}" for i in range(len(gdf))]
-    elif name_col != "Sensor Name":
-        gdf = gdf.rename(columns={name_col: "Sensor Name"})
+    else:
+        gdf = gdf.loc[gdf[name_col].notna()].copy()
+        if name_col != "Sensor Name":
+            gdf = gdf.rename(columns={name_col: "Sensor Name"})
 
     gdf["Sensor Name"] = gdf["Sensor Name"].astype(str).str.strip()
-    gdf = gdf[~gdf.geometry.is_empty & gdf.geometry.notna()].copy()
-    gdf = gdf.drop_duplicates(subset=["Sensor Name"], keep="first")
+    gdf = gdf[
+        (gdf["Sensor Name"] != "") & (gdf["Sensor Name"].str.lower() != "nan")
+    ].drop_duplicates(subset=["Sensor Name"], keep="first")
     gdf["lon"] = gdf.geometry.x.astype(float)
     gdf["lat"] = gdf.geometry.y.astype(float)
+    _validate_lon_lat(gdf, "sensors_geojson")
 
     keep_cols = ["Sensor Name", "lon", "lat", "geometry"]
     for opt_src, opt_dst in [
@@ -293,6 +362,16 @@ def _parse_city_geojson(city_geojson: dict[str, Any]) -> gpd.GeoDataFrame:
         gdf = gpd.GeoDataFrame({"name": ["city"]}, geometry=[geom], crs="EPSG:4326")
     else:
         raise ValueError(f"Unsupported city_geojson type: {gtype!r}")
+
+    gdf = gdf[~gdf.geometry.is_empty & gdf.geometry.notna()].copy()
+    if len(gdf) == 0:
+        raise ValueError("city_geojson contains no valid geometries.")
+    bad_types = set(gdf.geometry.geom_type.unique()) - {"Polygon", "MultiPolygon"}
+    if bad_types:
+        raise ValueError(
+            f"city_geojson must contain Polygon or MultiPolygon geometries, found: {sorted(bad_types)}."
+        )
+    gdf["geometry"] = shapely.make_valid(gdf.geometry.to_numpy())
 
     if gdf.crs is None:
         gdf = gdf.set_crs("EPSG:4326")
@@ -336,8 +415,19 @@ class SensorDataset:
             else:
                 sensors.index.name = "Sensor Name"
 
+        # Strip and deduplicate sensor index names cleanly
+        sensors = sensors[sensors.index.notna()].copy()
+        sensors.index = sensors.index.astype(str).str.strip()
+        sensors.index.name = "Sensor Name"
+        sensors = sensors[
+            (sensors.index != "")
+            & (sensors.index.str.lower() != "nan")
+            & (~sensors.index.duplicated(keep="first"))
+        ].copy()
+
         sensors["lon"] = sensors.geometry.x.astype(float)
         sensors["lat"] = sensors.geometry.y.astype(float)
+        _validate_lon_lat(sensors, "Sensor metadata")
 
         if city_wgs84 is None or len(city_wgs84) == 0:
             city = build_buffered_city_polygon(sensors)
@@ -491,10 +581,10 @@ class SensorDataset:
 
         suspect_count = int(self.samples["suspect"].sum())
 
-        # Count statistical outliers across non-suspect observations per variable
+        # Count statistical outliers per (Variable, Timestamp) across non-suspect observations
         non_suspect = self.samples[~self.samples["suspect"]]
         outliers_count = 0
-        for _, grp in non_suspect.groupby("Variable"):
+        for _, grp in non_suspect.groupby(["Variable", "Timestamp"], sort=False):
             outliers_count += int(detect_outliers_mask(grp["Value"].to_numpy(dtype=float)).sum())
 
         # Nearest-sensor spacing in meters

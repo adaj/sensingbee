@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,10 @@ from pyproj import CRS
 from scipy.spatial import cKDTree
 import shapely
 from shapely.geometry import Point
+
+logger = logging.getLogger(__name__)
+
+_METRE_UNIT_NAMES: frozenset[str] = frozenset({"metre", "meter", "metres", "meters"})
 
 
 URBAN_FEATURE_COLUMNS: tuple[str, ...] = (
@@ -34,24 +39,40 @@ URBAN_FEATURE_COLUMNS: tuple[str, ...] = (
 
 def _fallback_utm_crs(lon: float, lat: float) -> CRS:
     """Compute a standard WGS84 UTM CRS from longitude/latitude coordinates."""
-    zone = int(math.floor((lon + 180.0) / 6.0)) + 1
+    if not (math.isfinite(lon) and math.isfinite(lat)):
+        lon, lat = -1.6178, 54.9783
+    lon_clamped = max(-180.0, min(180.0, float(lon)))
+    lat_clamped = max(-80.0, min(84.0, float(lat)))
+    zone = int(math.floor((lon_clamped + 180.0) / 6.0)) + 1
     zone = max(1, min(60, zone))
-    epsg = (32600 if lat >= 0.0 else 32700) + zone
+    epsg = (32600 if lat_clamped >= 0.0 else 32700) + zone
     return CRS.from_epsg(epsg)
 
 
+def _is_true_metric_projected_crs(crs_obj: CRS) -> bool:
+    """Return True only for genuine metre-based projected CRSs (excluding Web Mercator)."""
+    if not crs_obj.is_projected:
+        return False
+    if crs_obj.to_epsg() == 3857:
+        return False
+    axes = getattr(crs_obj, "axis_info", None)
+    if not axes or len(axes) < 2:
+        return False
+    for axis in axes[:2]:
+        unit_name = str(getattr(axis, "unit_name", "")).strip().lower()
+        conv = getattr(axis, "unit_conversion_factor", None)
+        if unit_name not in _METRE_UNIT_NAMES:
+            return False
+        if conv is None or abs(float(conv) - 1.0) > 1e-6:
+            return False
+    return True
+
+
 def ensure_metric_crs(gdf: gpd.GeoDataFrame) -> tuple[gpd.GeoDataFrame, str]:
-    """Ensure a GeoDataFrame uses a projected metric CRS (meters).
+    """Ensure a GeoDataFrame uses a true projected metric CRS (metres, non-Mercator).
 
-    Parameters
-    ----------
-    gdf:
-        Input GeoDataFrame. If no CRS is set, WGS84 (``EPSG:4326``) is assumed.
-
-    Returns
-    -------
-    tuple[gpd.GeoDataFrame, str]
-        A projected copy of ``gdf`` in meters and its CRS identifier string.
+    Non-metric projected CRSs (e.g., feet such as ``EPSG:2263``) and severely area-distorted
+    Web Mercator (``EPSG:3857``) are automatically reprojected via WGS84 to local UTM.
     """
     if gdf.crs is None:
         working = gdf.set_crs("EPSG:4326", allow_override=True)
@@ -59,14 +80,15 @@ def ensure_metric_crs(gdf: gpd.GeoDataFrame) -> tuple[gpd.GeoDataFrame, str]:
         working = gdf.copy()
 
     crs_obj = CRS.from_user_input(working.crs)
-    if crs_obj.is_projected:
+    if _is_true_metric_projected_crs(crs_obj):
         return working, crs_obj.to_string()
 
     wgs84 = working.to_crs("EPSG:4326")
     utm_crs: CRS | None = None
     try:
         utm_crs = wgs84.estimate_utm_crs()
-    except Exception:
+    except (RuntimeError, ValueError) as exc:
+        logger.debug("estimate_utm_crs() failed (%s); falling back to centroid UTM.", exc)
         utm_crs = None
 
     if utm_crs is None:
@@ -85,6 +107,7 @@ def ensure_metric_crs(gdf: gpd.GeoDataFrame) -> tuple[gpd.GeoDataFrame, str]:
 def build_metric_grid(
     city_gdf: gpd.GeoDataFrame,
     resolution_m: float = 500.0,
+    max_cells: int = 25_000,
 ) -> gpd.GeoDataFrame:
     """Generate a regular metric grid of point centroids covering ``city_gdf``.
 
@@ -94,6 +117,8 @@ def build_metric_grid(
         GeoDataFrame containing the city boundary polygon(s).
     resolution_m:
         Grid cell spacing in meters.
+    max_cells:
+        Safety cap on candidate grid cells before allocating the meshgrid.
 
     Returns
     -------
@@ -101,8 +126,8 @@ def build_metric_grid(
         GeoDataFrame in metric CRS with columns
         ``["cell_id", "x", "y", "lon", "lat", "geometry"]``.
     """
-    if resolution_m <= 0:
-        raise ValueError(f"resolution_m must be positive, got {resolution_m}.")
+    if not math.isfinite(float(resolution_m)) or resolution_m <= 0:
+        raise ValueError(f"resolution_m must be finite and positive, got {resolution_m}.")
     if len(city_gdf) == 0:
         raise ValueError("city_gdf must contain at least one geometry.")
 
@@ -113,6 +138,15 @@ def build_metric_grid(
 
     minx, miny, maxx, maxy = city_poly.bounds
     step = float(resolution_m)
+
+    nx = max(1, int(math.floor(max(maxx - minx - 0.5 * step, 0.0) / step)) + 1)
+    ny = max(1, int(math.floor(max(maxy - miny - 0.5 * step, 0.0) / step)) + 1)
+    est_cells = nx * ny
+    if est_cells > int(max_cells):
+        raise ValueError(
+            f"Requested grid ({est_cells:,} cells at resolution_m={step:.1f} m) exceeds "
+            f"safety limit max_cells={max_cells:,}. Increase grid_resolution_m or reduce study area."
+        )
 
     xs = np.arange(minx + 0.5 * step, maxx, step, dtype=float)
     ys = np.arange(miny + 0.5 * step, maxy, step, dtype=float)
@@ -164,7 +198,7 @@ def _kde_proxy_from_points(
     bandwidth_m: float,
     k_max: int = 32,
 ) -> np.ndarray:
-    """Compute a smooth normalized Gaussian kernel density proxy in [0, 1]."""
+    """Compute a query-independent normalized Gaussian kernel density proxy in [0, 1)."""
     if len(ref_xy) == 0:
         return np.zeros(len(query_xy), dtype=float)
     tree = cKDTree(ref_xy)
@@ -173,10 +207,8 @@ def _kde_proxy_from_points(
     if dists.ndim == 1:
         dists = dists[:, None]
     raw = np.sum(np.exp(-0.5 * (dists / max(bandwidth_m, 1.0)) ** 2), axis=1)
-    max_val = float(np.max(raw))
-    if max_val <= 1e-12:
-        return np.zeros(len(query_xy), dtype=float)
-    return raw / max_val
+    # Query-independent monotone squash so sensor and grid evaluations remain consistent
+    return 1.0 - np.exp(-raw / max(0.25 * k, 1.0))
 
 
 def _try_extract_osm_proxies(
@@ -193,7 +225,7 @@ def _try_extract_osm_proxies(
     try:
         city_wgs84 = city_metric.to_crs("EPSG:4326")
         city_poly_wgs84 = city_wgs84.geometry.union_all()
-        bounds_key = ",".join(f"{v:.4f}" for v in city_poly_wgs84.bounds)
+        bounds_key = ",".join(f"{v:.4f}" for v in city_poly_wgs84.bounds) + f"|{crs_metric}"
         cache_hash = hashlib.sha256(bounds_key.encode("utf-8")).hexdigest()[:16]
         cache_file = (
             Path(cache_dir) / f"osm_urban_{cache_hash}.json"
@@ -370,8 +402,12 @@ def build_buffered_city_polygon(
     min_buffer_m: float = 1000.0,
 ) -> gpd.GeoDataFrame:
     """Create a metric-buffered convex hull city boundary from sensor points."""
+    if len(sensors_wgs84) == 0 or sensors_wgs84.geometry.is_empty.all():
+        raise ValueError("Cannot build buffered city polygon from empty sensor geometries.")
     sensors_metric, _ = ensure_metric_crs(sensors_wgs84)
     union_geom = sensors_metric.geometry.union_all()
+    if union_geom.is_empty:
+        raise ValueError("Cannot build buffered city polygon from empty sensor geometries.")
     hull = union_geom.convex_hull
     minx, miny, maxx, maxy = hull.bounds
     diam = math.hypot(maxx - minx, maxy - miny)

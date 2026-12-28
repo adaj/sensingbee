@@ -11,13 +11,21 @@ from sensingbee.schemas import GridCellPrediction, SensorRecommendation
 
 
 def _normalize_01(values: np.ndarray) -> np.ndarray:
-    """Normalize a 1D array to [0, 1], returning 0.5 when constant."""
-    vmin = float(np.min(values))
-    vmax = float(np.max(values))
+    """Normalize a 1D array to [0, 1] ignoring non-finite entries, returning 0.5 when constant."""
+    arr = np.asarray(values, dtype=float)
+    finite = np.isfinite(arr)
+    if not np.any(finite):
+        return np.zeros(len(arr), dtype=float)
+    vmin = float(np.min(arr[finite]))
+    vmax = float(np.max(arr[finite]))
     span = vmax - vmin
     if span <= 1e-12:
-        return np.full(len(values), 0.5, dtype=float)
-    return (values - vmin) / span
+        out = np.full(len(arr), 0.5, dtype=float)
+        out[~finite] = np.nan
+        return out
+    out = (arr - vmin) / span
+    out[~finite] = np.nan
+    return out
 
 
 def recommend_new_sensors(
@@ -35,7 +43,8 @@ def recommend_new_sensors(
     - Outside Area-of-Applicability indicator bonus (weight 0.10)
 
     Strictly enforces ``min_spacing_m`` (in meters) relative to both existing sensors
-    and all previously selected candidate sites.
+    and all previously selected candidate sites, breaking ties deterministically by
+    ``(-score, -nearest_sensor_m, cell_id)``.
     """
     n_req = int(n_suggestions)
     if n_req <= 0 or len(grid_predictions) == 0:
@@ -47,14 +56,20 @@ def recommend_new_sensors(
         raise ValueError(
             "grid_coords_metric must have shape (len(grid_predictions), 2)."
         )
+    if sensor_xy.size > 0 and (sensor_xy.ndim != 2 or sensor_xy.shape[1] != 2):
+        raise ValueError(
+            f"sensor_coords_metric must have shape (m, 2), got {sensor_xy.shape}."
+        )
 
     widths = np.array([float(g.interval_width) for g in grid_predictions], dtype=float)
+    cell_ids = np.array([int(g.cell_id) for g in grid_predictions], dtype=int)
     outside_aoa = np.array([not bool(g.within_aoa) for g in grid_predictions], dtype=bool)
+    valid_cells = np.isfinite(widths) & np.all(np.isfinite(grid_xy), axis=1)
     norm_widths = _normalize_01(widths)
 
     active_xy = (
         sensor_xy.copy()
-        if sensor_xy.ndim == 2 and len(sensor_xy) > 0
+        if sensor_xy.size > 0
         else np.empty((0, 2), dtype=float)
     )
     chosen = np.zeros(len(grid_predictions), dtype=bool)
@@ -68,7 +83,7 @@ def recommend_new_sensors(
         else:
             dists_m = np.full(len(grid_predictions), float(min_spacing_m) * 2.0, dtype=float)
 
-        eligible = (~chosen) & (dists_m >= float(min_spacing_m))
+        eligible = valid_cells & (~chosen) & np.isfinite(dists_m) & (dists_m >= float(min_spacing_m))
         if not np.any(eligible):
             break
 
@@ -79,9 +94,17 @@ def recommend_new_sensors(
             + 0.35 * norm_d
             + 0.10 * outside_aoa[eligible_idx].astype(float)
         )
+        finite_scores = np.isfinite(scores)
+        if not np.any(finite_scores):
+            break
+        eligible_idx = eligible_idx[finite_scores]
+        scores = scores[finite_scores]
 
         # Deterministic tie-breaking: highest score, then largest distance, then lowest cell_id
-        best_pos = int(np.argmax(scores))
+        order = np.lexsort(
+            (cell_ids[eligible_idx], -dists_m[eligible_idx], -scores)
+        )
+        best_pos = int(order[0])
         best_idx = int(eligible_idx[best_pos])
         best_score = float(scores[best_pos])
         best_dist = float(dists_m[best_idx])

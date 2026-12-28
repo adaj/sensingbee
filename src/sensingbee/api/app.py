@@ -5,18 +5,22 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import logging
 import os
 import re
 import uuid
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pyproj.exceptions import CRSError
+from shapely.errors import GEOSException
 
-from sensingbee.api.store import ExperimentStore, summarize_dataset
+from sensingbee.api.store import ExperimentStore
 from sensingbee.schemas import (
     DatasetSummary,
     DatasetUploadRequest,
@@ -24,8 +28,22 @@ from sensingbee.schemas import (
     ExperimentSpec,
 )
 
+logger = logging.getLogger(__name__)
+
 API_VERSION = "2.0.0a1"
+MAX_UPLOAD_CHARS = 15_000_000
 STATIC_DIR = Path(__file__).resolve().parent.parent / "ui" / "static"
+
+_UPLOAD_CLIENT_ERRORS: tuple[type[BaseException], ...] = (
+    ValueError,
+    KeyError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    pd.errors.ParserError,
+    pd.errors.EmptyDataError,
+    GEOSException,
+    CRSError,
+)
 
 store = ExperimentStore()
 
@@ -41,7 +59,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -218,8 +236,8 @@ def serve_index() -> FileResponse:
 
 
 @app.get("/api/health")
-def health_check() -> dict[str, str]:
-    """Health probe returning application status and version."""
+async def health_check() -> dict[str, str]:
+    """Non-blocking health probe returning application status and version."""
     return {"status": "ok", "version": API_VERSION}
 
 
@@ -247,9 +265,10 @@ def load_newcastle_demo() -> DatasetSummary:
     try:
         return store.reset_newcastle_demo()
     except Exception as exc:
+        logger.exception("Failed to load Newcastle demo dataset")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to load Newcastle demo dataset: {exc}",
+            detail="Failed to load Newcastle demo dataset.",
         ) from exc
 
 
@@ -267,30 +286,35 @@ def upload_dataset(payload: DatasetUploadRequest) -> DatasetSummary:
             detail="Either sensors_csv or sensors_geojson must be provided.",
         )
 
+    total_csv_chars = len(payload.samples_csv) + len(payload.sensors_csv or "")
+    if (
+        len(payload.samples_csv) > MAX_UPLOAD_CHARS
+        or (payload.sensors_csv is not None and len(payload.sensors_csv) > MAX_UPLOAD_CHARS)
+        or total_csv_chars > MAX_UPLOAD_CHARS
+    ):
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Uploaded CSV payload exceeds maximum allowed size of "
+                f"{MAX_UPLOAD_CHARS:,} characters."
+            ),
+        )
+
     try:
         dataset = _load_dataset_from_upload(payload)
         return store.add_dataset(dataset)
     except HTTPException:
         raise
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+    except _UPLOAD_CLIENT_ERRORS as exc:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid dataset upload: {exc}",
         ) from exc
     except Exception as exc:
-        # Handle pandas / shapely / geopandas parsing errors cleanly as 400 Bad Request
-        exc_mod = type(exc).__module__ or ""
-        if any(
-            pkg in exc_mod
-            for pkg in ("pandas", "shapely", "geopandas", "pyproj", "sensingbee")
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Failed to parse uploaded dataset: {exc}",
-            ) from exc
+        logger.exception("Unexpected internal error while processing dataset upload '%s'", payload.name)
         raise HTTPException(
-            status_code=400,
-            detail=f"Could not process uploaded dataset: {exc}",
+            status_code=500,
+            detail="Internal server error while processing uploaded dataset.",
         ) from exc
 
 
@@ -304,8 +328,8 @@ def run_experiment_endpoint(spec: ExperimentSpec) -> ExperimentResult:
             detail=f"Dataset '{spec.dataset_id}' not found.",
         )
 
-    summary = summarize_dataset(dataset)
-    if summary.variables and spec.target_variable not in summary.variables:
+    summary = store.get_dataset_summary(spec.dataset_id)
+    if summary is not None and summary.variables and spec.target_variable not in summary.variables:
         available = ", ".join(summary.variables)
         raise HTTPException(
             status_code=400,
@@ -327,9 +351,13 @@ def run_experiment_endpoint(spec: ExperimentSpec) -> ExperimentResult:
             detail=str(exc),
         ) from exc
     except Exception as exc:
+        logger.exception(
+            "Unexpected internal error running experiment for dataset '%s'",
+            spec.dataset_id,
+        )
         raise HTTPException(
             status_code=500,
-            detail=f"Experiment execution failed: {exc}",
+            detail="Internal server error during experiment execution.",
         ) from exc
 
     return store.save_experiment(result)

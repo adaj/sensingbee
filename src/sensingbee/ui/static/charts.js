@@ -48,6 +48,10 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
+function helpTipHtml(tip, ariaLabel = "Help") {
+  return `<button type="button" class="help-tip" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(ariaLabel)}">?</button>`;
+}
+
 function fmt(val, digits = 3) {
   if (val === null || val === undefined || !Number.isFinite(val)) return "—";
   return Number(val).toFixed(digits);
@@ -316,18 +320,24 @@ export function renderGeoAblation(
     containerEl.innerHTML = `
       ${verdictEl ? "" : `<div class="geo-verdict-slot">${verdictHtml}</div>`}
       <div class="section-micro-header">
-        <span class="micro-label">${escapeHtml(microTitle)}</span>
+        <span class="micro-label-group">
+          <span class="micro-label">${escapeHtml(microTitle)}</span>
+          ${helpTipHtml(
+            "Compares real city map density against a shifted 'fake map' control to confirm gains come from true geography, not spatial memorization.",
+            "About Placebo Ablation"
+          )}
+        </span>
       </div>
       <div class="table-scroll">
         <table class="sci-table">
           <thead>
             <tr>
               <th>Mode</th>
-              <th class="num">RMSE (&plusmn; std)</th>
-              <th class="num">R&sup2;</th>
-              <th class="num">h*</th>
+              <th class="num"><span class="th-help-wrap"><span>RMSE (&plusmn; std)</span>${helpTipHtml("Root Mean Squared Error on held-out sensors — lower is better.", "About RMSE")}</span></th>
+              <th class="num"><span class="th-help-wrap"><span>R&sup2;</span>${helpTipHtml("Share of spatial variance explained on held-out sensors — closer to 1.0 is better.", "About R-squared")}</span></th>
+              <th class="num"><span class="th-help-wrap"><span>h*</span>${helpTipHtml("Kernel smoothing radius in meters chosen strictly inside training folds.", "About h-star bandwidth")}</span></th>
               <th class="num" title="Negative indicates error reduction vs No Geography">&Delta; vs None</th>
-              <th class="num" title="Negative indicates genuine geographic gain over Fake Map placebo">&Delta; vs Fake</th>
+              <th class="num"><span class="th-help-wrap"><span>&Delta; vs Fake</span>${helpTipHtml("Error change compared to the shifted-map placebo; negative values mean real urban geography helps.", "About Delta vs Fake")}</span></th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -417,7 +427,13 @@ export function renderFeatureImportanceChart(containerEl, items) {
 
   containerEl.innerHTML = `
     <div class="section-micro-header">
-      <span class="micro-label">Top Drivers (Normalized Importance)</span>
+      <span class="micro-label-group">
+        <span class="micro-label">Top Drivers (Normalized Importance)</span>
+        ${helpTipHtml(
+          "Relative contribution of urban map density (teal) and neighboring sensor or auxiliary covariates (slate) to the winning model.",
+          "About Top Drivers"
+        )}
+      </span>
       <div class="chart-legend">
         <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#0f766e"></i>Urban KDE</span>
         <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#94a3b8"></i>Spatial / Aux</span>
@@ -484,12 +500,12 @@ export function renderBenchmarkTable(containerEl, metrics, bestModel) {
       <thead>
         <tr>
           <th>Model</th>
-          <th class="num">RMSE</th>
+          <th class="num"><span class="th-help-wrap"><span>RMSE</span>${helpTipHtml("Root Mean Squared Error on held-out sensors — lower is better.", "About RMSE")}</span></th>
           <th class="num">MAE</th>
-          <th class="num">R&sup2;</th>
-          <th class="num" title="Global Moran's I of spatial CV residuals (closer to 0 means less unmodeled spatial structure)">Moran's I</th>
-          <th class="num" title="Prediction Interval Coverage Probability">PICP</th>
-          <th class="num" title="Mean Prediction Interval Width">MPIW</th>
+          <th class="num"><span class="th-help-wrap"><span>R&sup2;</span>${helpTipHtml("Share of spatial variance explained on held-out sensors — closer to 1.0 is better.", "About R-squared")}</span></th>
+          <th class="num"><span class="th-help-wrap"><span>Moran's I</span>${helpTipHtml("Spatial autocorrelation remaining in prediction errors — closer to 0 is better.", "About Moran's I")}</span></th>
+          <th class="num"><span class="th-help-wrap"><span>PICP</span>${helpTipHtml("Actual share of held-out sensors falling inside the 90% confidence band.", "About PICP")}</span></th>
+          <th class="num"><span class="th-help-wrap"><span>MPIW</span>${helpTipHtml("Average width of the 90% confidence interval — narrower at equal coverage is better.", "About MPIW")}</span></th>
           <th class="num">Time</th>
         </tr>
       </thead>
@@ -584,7 +600,13 @@ export function renderPlacementTable(containerEl, recommendations, handlers = {}
 
   containerEl.innerHTML = `
     <div class="section-micro-header">
-      <span class="micro-label">Recommended Monitoring Sites &middot; Click Row to Focus Map</span>
+      <span class="micro-label-group">
+        <span class="micro-label">Recommended Monitoring Sites &middot; Click Row to Focus Map</span>
+        ${helpTipHtml(
+          "Greedy locations maximizing uncertainty reduction while keeping minimum spacing from existing sensors.",
+          "About Recommended Monitoring Sites"
+        )}
+      </span>
     </div>
     <table class="sci-table">
       <thead>
@@ -625,7 +647,13 @@ export function renderSparsityChart(
   if (!Array.isArray(sparsityCurve) || sparsityCurve.length === 0) {
     containerEl.innerHTML = `
       <div class="section-micro-header">
-        <span class="micro-label">Sparsity Degradation (RMSE vs. Retained Sensors)</span>
+        <span class="micro-label-group">
+          <span class="micro-label">Sparsity Degradation (RMSE vs. Retained Sensors)</span>
+          ${helpTipHtml(
+            "Shows how prediction error grows as sensors are progressively removed from the network.",
+            "About Sparsity Degradation"
+          )}
+        </span>
       </div>
       <div class="empty-state">
         Sparsity stress-test was not enabled for this run. Measure how model RMSE degrades as sensors are subsampled (100% &rarr; 25%).
@@ -743,7 +771,13 @@ export function renderSparsityChart(
 
   containerEl.innerHTML = `
     <div class="section-micro-header">
-      <span class="micro-label">Sparsity Degradation (RMSE vs. Retained Sensors)</span>
+      <span class="micro-label-group">
+        <span class="micro-label">Sparsity Degradation (RMSE vs. Retained Sensors)</span>
+        ${helpTipHtml(
+          "Shows how prediction error grows as sensors are progressively removed from the network.",
+          "About Sparsity Degradation"
+        )}
+      </span>
       <div class="chart-legend">${legendItems.join("")}</div>
     </div>
     <svg class="svg-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Sparsity degradation curve">
