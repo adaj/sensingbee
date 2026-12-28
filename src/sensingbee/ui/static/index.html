@@ -23,70 +23,77 @@
 
       <span class="header-sep" aria-hidden="true"></span>
 
-      <div class="context-picker" aria-label="Dataset and target variable">
+      <div class="context-picker" aria-label="Active dataset">
         <label for="dataset-select" class="sr-only">Active Dataset</label>
         <select id="dataset-select" class="header-select header-select-dataset" aria-label="Active dataset"></select>
-
-        <span class="context-slash" aria-hidden="true">/</span>
-
-        <label for="cfg-variable" class="sr-only">Target Variable</label>
-        <select id="cfg-variable" name="target_variable" form="experiment-form" class="header-select header-select-variable" aria-label="Target variable" required></select>
       </div>
     </div>
 
     <div class="topbar-right">
-      <button type="button" id="btn-open-config" class="header-btn" aria-controls="config-drawer" aria-expanded="false" title="Open experiment configuration drawer">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="4" y1="21" x2="4" y2="14" />
-          <line x1="4" y1="10" x2="4" y2="3" />
-          <line x1="12" y1="21" x2="12" y2="12" />
-          <line x1="12" y1="8" x2="12" y2="3" />
-          <line x1="20" y1="21" x2="20" y2="16" />
-          <line x1="20" y1="12" x2="20" y2="3" />
-          <line x1="1" y1="14" x2="7" y2="14" />
-          <line x1="9" y1="8" x2="15" y2="8" />
-          <line x1="17" y1="16" x2="23" y2="16" />
-        </svg>
-        <span>Configure</span>
-        <span id="config-dirty-dot" class="status-dot status-dot-teal" hidden aria-hidden="true"></span>
-      </button>
-
-      <button type="button" id="btn-open-data" class="header-btn" aria-controls="config-drawer" aria-expanded="false" title="Inspect data quality diagnostics, upload data, or reset demo">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <ellipse cx="12" cy="5" rx="9" ry="3" />
-          <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
-          <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-        </svg>
-        <span>Data</span>
-        <span id="data-warn-dot" class="status-dot status-dot-amber" hidden aria-hidden="true"></span>
-      </button>
-
-      <div class="popover-wrap">
-        <button type="button" id="btn-export-menu" class="header-btn" aria-haspopup="menu" aria-expanded="false" title="Export GeoJSON or full Experiment JSON">
-          <span>Export</span>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="6 9 12 15 18 9" />
+      <div class="control-with-help">
+        <button type="button" id="btn-open-config" class="header-btn" aria-controls="config-drawer" aria-expanded="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14" />
+            <line x1="4" y1="10" x2="4" y2="3" />
+            <line x1="12" y1="21" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12" y2="3" />
+            <line x1="20" y1="21" x2="20" y2="16" />
+            <line x1="20" y1="12" x2="20" y2="3" />
+            <line x1="1" y1="14" x2="7" y2="14" />
+            <line x1="9" y1="8" x2="15" y2="8" />
+            <line x1="17" y1="16" x2="23" y2="16" />
           </svg>
+          <span>Configure</span>
+          <span id="config-dirty-dot" class="status-dot status-dot-teal" hidden aria-hidden="true"></span>
         </button>
+        <button type="button" class="help-tip" data-tip="Adjust interpolation models, spatial cross-validation, urban density bandwidths, and grid resolution." aria-label="About Configure">?</button>
+      </div>
 
-        <div id="export-popover" class="popover-menu popover-align-right" role="menu" hidden>
-          <button type="button" id="btn-export-geojson" class="popover-item" role="menuitem" disabled>
-            <span class="popover-item-title">Download GeoJSON</span>
-            <span class="popover-item-sub">Grid, residuals &amp; pins (RFC 7946)</span>
+      <div class="control-with-help">
+        <button type="button" id="btn-open-data" class="header-btn" aria-controls="config-drawer" aria-expanded="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <ellipse cx="12" cy="5" rx="9" ry="3" />
+            <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+          </svg>
+          <span>Data</span>
+          <span id="data-warn-dot" class="status-dot status-dot-amber" hidden aria-hidden="true"></span>
+        </button>
+        <button type="button" class="help-tip" data-tip="Inspect sensor spacing, coordinate projection, and outlier checks, or upload custom CSV/GeoJSON files." aria-label="About Data Quality">?</button>
+      </div>
+
+      <div class="control-with-help">
+        <div class="popover-wrap">
+          <button type="button" id="btn-export-menu" class="header-btn" aria-haspopup="menu" aria-expanded="false">
+            <span>Export</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
           </button>
-          <button type="button" id="btn-export-json" class="popover-item" role="menuitem" disabled>
-            <span class="popover-item-title">Download Spec / JSON</span>
-            <span class="popover-item-sub">Reproducible spec &amp; full result</span>
-          </button>
+
+          <div id="export-popover" class="popover-menu popover-align-right" role="menu" hidden>
+            <button type="button" id="btn-export-geojson" class="popover-item" role="menuitem" disabled>
+              <span class="popover-item-title">Download GeoJSON</span>
+              <span class="popover-item-sub">Grid, residuals &amp; pins (RFC 7946)</span>
+            </button>
+            <button type="button" id="btn-export-json" class="popover-item" role="menuitem" disabled>
+              <span class="popover-item-title">Download Spec / JSON</span>
+              <span class="popover-item-sub">Reproducible spec &amp; full result</span>
+            </button>
+          </div>
         </div>
+        <button type="button" class="help-tip" data-tip="Download QGIS-ready GeoJSON layers or the full reproducible experiment specification and results as JSON." aria-label="About Export">?</button>
       </div>
 
       <span class="header-sep" aria-hidden="true"></span>
 
-      <button type="button" id="btn-backend-mode" class="mode-trigger mode-live" title="View or configure Live FastAPI backend connection">
-        <span class="mode-dot" aria-hidden="true"></span>
-        <span id="backend-mode-label">Live API</span>
-      </button>
+      <div class="control-with-help">
+        <button type="button" id="btn-backend-mode" class="mode-trigger mode-live">
+          <span class="mode-dot" aria-hidden="true"></span>
+          <span id="backend-mode-label">Live API</span>
+        </button>
+        <button type="button" class="help-tip" data-tip="Switch between precomputed Newcastle demo runs and a live FastAPI backend for custom uploads and live re-training." aria-label="About Backend Mode">?</button>
+      </div>
     </div>
   </header>
 
@@ -104,196 +111,240 @@
     </div>
   </section>
 
-  <!-- Zone C: Full-Width Hero Map Stage -->
-  <section class="map-stage" aria-label="Interactive geospatial interpolation map">
-    <div class="map-viewport" id="map-viewport">
-      <canvas id="spatial-map-canvas" aria-label="Spatial interpolation canvas"></canvas>
+  <!-- Resizable 50/50 Split Workspace (Map Left | Editorial Report Right) -->
+  <div class="workspace-split" id="workspace-split">
+    <!-- Left Pane: Hero Map Stage -->
+    <section class="map-stage" aria-label="Interactive geospatial interpolation map">
+      <div class="map-viewport" id="map-viewport">
+        <canvas id="spatial-map-canvas" aria-label="Spatial interpolation canvas"></canvas>
 
-      <!-- Top-Left Floating Layer Switcher + Contextual KDE Category Select -->
-      <div class="map-float-tl">
-        <div class="layer-tabs" role="tablist" aria-label="Map surface layer">
-          <button type="button" class="layer-tab active" data-layer="prediction" role="tab" aria-selected="true">
-            Interpolation
-          </button>
-          <button type="button" class="layer-tab" data-layer="uncertainty" role="tab" aria-selected="false">
-            Uncertainty
-          </button>
-          <button type="button" class="layer-tab" data-layer="aoa" role="tab" aria-selected="false">
-            Reliability
-          </button>
-          <button type="button" class="layer-tab" data-layer="kde" role="tab" aria-selected="false">
-            Urban KDE
-          </button>
-        </div>
+        <!-- Top-Left Floating Variable + Layer Switcher + Contextual KDE Category -->
+        <div class="map-float-tl">
+          <div class="map-primary-row">
+            <div class="map-primary-bar">
+              <div class="map-var-wrap">
+                <label for="cfg-variable" class="sr-only">Target Variable</label>
+                <select id="cfg-variable" name="target_variable" form="experiment-form" class="map-var-select" aria-label="Target variable" required></select>
+                <button type="button" class="help-tip help-tip-subtle" data-tip="Choose which urban sensor measurement to interpolate across the city." aria-label="About Target Variable">?</button>
+              </div>
 
-        <div class="kde-layer-select-wrap" id="kde-layer-select-wrap" hidden>
-          <label for="kde-layer-select" class="sr-only">KDE Category Layer</label>
-          <select id="kde-layer-select" class="select-kde-layer" aria-label="KDE category layer"></select>
-        </div>
-      </div>
+              <span class="map-bar-sep" aria-hidden="true"></span>
 
-      <!-- Top-Right Floating Render Style, Layers Popover, and Zoom Cluster -->
-      <div class="map-float-tr">
-        <div class="render-mode-group" role="group" aria-label="Surface rendering style">
-          <button type="button" class="render-mode-btn active" data-render-style="contour" title="Smooth filled contour plot (contourf) clipped to city polygon">
-            Contour
-          </button>
-          <button type="button" class="render-mode-btn" data-render-style="grid" title="Discrete metric grid cells">
-            Grid
-          </button>
-        </div>
-
-        <div class="popover-wrap">
-          <button type="button" id="btn-map-layers" class="map-float-btn" aria-haspopup="true" aria-expanded="false" title="Toggle map overlays">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="12 2 2 7 12 12 22 7 12 2" />
-              <polyline points="2 17 12 22 22 17" />
-              <polyline points="2 12 12 17 22 12" />
-            </svg>
-            <span>Layers</span>
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </button>
-
-          <div id="map-layers-popover" class="popover-panel map-layers-popover popover-align-right" hidden>
-            <div class="popover-section-label">Map Overlays</div>
-            <label class="layer-check-row">
-              <input type="checkbox" id="ov-contours" checked />
-              <span class="swatch-line swatch-contour" aria-hidden="true"></span>
-              <span>Isolines</span>
-            </label>
-            <label class="layer-check-row">
-              <input type="checkbox" id="ov-sensors" checked />
-              <span class="swatch-dot swatch-sensor" aria-hidden="true"></span>
-              <span>Sensors</span>
-            </label>
-            <label class="layer-check-row">
-              <input type="checkbox" id="ov-aoa-mask" checked />
-              <span class="swatch-hatch" aria-hidden="true"></span>
-              <span>AoA Mask</span>
-            </label>
-            <label class="layer-check-row">
-              <input type="checkbox" id="ov-recommended" checked />
-              <span class="swatch-dot swatch-rec" aria-hidden="true"></span>
-              <span>New Sensors</span>
-            </label>
-            <label class="layer-check-row">
-              <input type="checkbox" id="ov-boundary" checked />
-              <span class="swatch-line swatch-boundary" aria-hidden="true"></span>
-              <span>City Boundary</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="zoom-controls" role="group" aria-label="Map zoom controls">
-          <button type="button" id="map-zoom-in" class="zoom-btn" title="Zoom in" aria-label="Zoom in">+</button>
-          <button type="button" id="map-zoom-out" class="zoom-btn" title="Zoom out" aria-label="Zoom out">&minus;</button>
-          <button type="button" id="map-reset-view" class="zoom-btn" title="Reset map view" aria-label="Reset view">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <line x1="12" y1="2" x2="12" y2="6" />
-              <line x1="12" y1="18" x2="12" y2="22" />
-              <line x1="2" y1="12" x2="6" y2="12" />
-              <line x1="18" y1="12" x2="22" y2="12" />
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      <!-- Floating Hover Tooltip -->
-      <div id="map-tooltip" class="map-tooltip" hidden></div>
-
-      <!-- Bottom-Left Floating Scale Bar -->
-      <div id="map-scale-bar" class="map-scale-bar" hidden>
-        <div class="scale-label mono" id="map-scale-label">1 km</div>
-        <div class="scale-line" id="map-scale-line"></div>
-      </div>
-
-      <!-- Bottom-Right Slim Colorbar Legend -->
-      <div id="map-legend" class="map-legend" hidden>
-        <div class="legend-title" id="legend-title">Predicted Value</div>
-        <div class="legend-bar-wrap">
-          <canvas id="legend-gradient-canvas" width="184" height="10"></canvas>
-          <div id="legend-aoa-marker" class="legend-aoa-marker" hidden title="Area of Applicability DI threshold"></div>
-        </div>
-        <div class="legend-ticks mono">
-          <span id="legend-min">—</span>
-          <span id="legend-mid">—</span>
-          <span id="legend-max">—</span>
-        </div>
-        <div class="legend-keys" id="legend-keys">
-          <span class="legend-key" data-legend-key="sensors"><i class="key-swatch key-sensor"></i>Sensor</span>
-          <span class="legend-key" data-legend-key="recommended"><i class="key-swatch key-rec"></i>Suggested</span>
-          <span class="legend-key" data-legend-key="aoaMask"><i class="key-swatch key-hatch"></i>Outside AoA</span>
-        </div>
-      </div>
-
-      <!-- Map Loading / Empty Overlay -->
-      <div id="map-overlay-state" class="map-overlay-state">
-        <div class="overlay-card">
-          <div class="overlay-spinner" id="map-spinner"></div>
-          <div class="overlay-message" id="map-overlay-message">Initializing Newcastle Urban Observatory demo…</div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Zone E: Calm 3-Tab Editorial Report Below the Map -->
-  <main class="report-shell" aria-label="Scientific evaluation and diagnostics">
-    <nav class="analytics-tabs" role="tablist" aria-label="Report sections">
-      <button type="button" class="analytics-tab active" data-tab="geo-ablation" role="tab" aria-selected="true">
-        Geography Check
-      </button>
-      <button type="button" class="analytics-tab" data-tab="benchmark" role="tab" aria-selected="false">
-        Model Benchmark
-      </button>
-      <button type="button" class="analytics-tab" data-tab="placement" role="tab" aria-selected="false">
-        Sensor Expansion
-      </button>
-    </nav>
-
-    <div class="report-body">
-      <!-- Tab 1 (Default Active): Geography Check (Geohunter Placebo + Top Feature Drivers) -->
-      <section class="tab-pane active" id="pane-geo-ablation" role="tabpanel">
-        <div id="geo-verdict-slot" class="geo-verdict-slot"></div>
-        <div class="report-spread spread-geo">
-          <div id="geo-ablation-container" class="report-col">
-            <div class="empty-state">
-              Run an experiment with <strong>Geo Ablation</strong> enabled to verify whether urban geography outperforms the Fake Map placebo.
+              <div class="layer-tabs" role="tablist" aria-label="Map surface layer">
+                <button type="button" class="layer-tab active" data-layer="prediction" role="tab" aria-selected="true">
+                  Interpolation
+                </button>
+                <button type="button" class="layer-tab" data-layer="uncertainty" role="tab" aria-selected="false">
+                  Uncertainty
+                </button>
+                <button type="button" class="layer-tab" data-layer="aoa" role="tab" aria-selected="false">
+                  Reliability
+                </button>
+                <button type="button" class="layer-tab" data-layer="kde" role="tab" aria-selected="false">
+                  Urban KDE
+                </button>
+              </div>
             </div>
           </div>
-          <div id="feature-importance-container" class="report-col">
-            <div class="empty-state">
-              Top feature drivers will appear once a tree-based or hybrid model completes.
+
+          <div class="kde-layer-select-wrap" id="kde-layer-select-wrap" hidden>
+            <label for="kde-layer-select" class="sr-only">KDE Category Layer</label>
+            <select id="kde-layer-select" class="select-kde-layer" aria-label="KDE category layer"></select>
+          </div>
+        </div>
+
+        <!-- Top-Right Floating Render Style, Layers Popover, and Zoom Cluster -->
+        <div class="map-float-tr">
+          <div class="map-style-layers-row">
+            <div class="render-mode-group" role="group" aria-label="Surface rendering style">
+              <button type="button" class="render-mode-btn active" data-render-style="contour" title="Smooth filled contour plot (contourf) clipped to city polygon">
+                Contour
+              </button>
+              <button type="button" class="render-mode-btn" data-render-style="grid" title="Discrete metric grid cells">
+                Grid
+              </button>
+            </div>
+
+            <div class="popover-wrap">
+              <button type="button" id="btn-map-layers" class="map-float-btn" aria-haspopup="true" aria-expanded="false">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                  <polyline points="2 17 12 22 22 17" />
+                  <polyline points="2 12 12 17 22 12" />
+                </svg>
+                <span>Layers</span>
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+
+              <div id="map-layers-popover" class="popover-panel map-layers-popover popover-align-right" hidden>
+                <div class="popover-section-label">
+                  <span>Map Overlays</span>
+                  <button type="button" class="help-tip" data-tip="Toggle contour isolines, observed sensor dots, low-confidence Area of Applicability hatching, suggested new sites, and city outline." aria-label="About Map Overlays">?</button>
+                </div>
+                <label class="layer-check-row">
+                  <input type="checkbox" id="ov-contours" checked />
+                  <span class="swatch-line swatch-contour" aria-hidden="true"></span>
+                  <span>Isolines</span>
+                </label>
+                <label class="layer-check-row">
+                  <input type="checkbox" id="ov-sensors" checked />
+                  <span class="swatch-dot swatch-sensor" aria-hidden="true"></span>
+                  <span>Sensors</span>
+                </label>
+                <label class="layer-check-row">
+                  <input type="checkbox" id="ov-aoa-mask" checked />
+                  <span class="swatch-hatch" aria-hidden="true"></span>
+                  <span>AoA Mask</span>
+                </label>
+                <label class="layer-check-row">
+                  <input type="checkbox" id="ov-recommended" checked />
+                  <span class="swatch-dot swatch-rec" aria-hidden="true"></span>
+                  <span>New Sensors</span>
+                </label>
+                <label class="layer-check-row">
+                  <input type="checkbox" id="ov-boundary" checked />
+                  <span class="swatch-line swatch-boundary" aria-hidden="true"></span>
+                  <span>City Boundary</span>
+                </label>
+              </div>
+            </div>
+
+            <button type="button" class="help-tip help-tip-glass" data-tip="Switch between smooth filled contours and discrete grid cells, or toggle map overlays like isolines, sensors, and low-confidence AoA hatching." aria-label="About Map Display Controls">?</button>
+          </div>
+
+          <div class="zoom-controls" role="group" aria-label="Map zoom controls">
+            <button type="button" id="map-zoom-in" class="zoom-btn" title="Zoom in" aria-label="Zoom in">+</button>
+            <button type="button" id="map-zoom-out" class="zoom-btn" title="Zoom out" aria-label="Zoom out">&minus;</button>
+            <button type="button" id="map-reset-view" class="zoom-btn" title="Reset map view" aria-label="Reset view">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <line x1="12" y1="2" x2="12" y2="6" />
+                <line x1="12" y1="18" x2="12" y2="22" />
+                <line x1="2" y1="12" x2="6" y2="12" />
+                <line x1="18" y1="12" x2="22" y2="12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Floating Hover Tooltip -->
+        <div id="map-tooltip" class="map-tooltip" hidden></div>
+
+        <!-- Non-blocking Ctrl/Cmd + Scroll Zoom Hint -->
+        <div id="map-zoom-hint" class="map-zoom-hint" hidden aria-live="polite"></div>
+
+        <!-- Bottom-Left Floating Scale Bar -->
+        <div id="map-scale-bar" class="map-scale-bar" hidden>
+          <div class="scale-label mono" id="map-scale-label">1 km</div>
+          <div class="scale-line" id="map-scale-line"></div>
+        </div>
+
+        <!-- Bottom-Right Slim Colorbar Legend -->
+        <div id="map-legend" class="map-legend" hidden>
+          <div class="legend-title" id="legend-title">Predicted Value</div>
+          <div class="legend-bar-wrap">
+            <canvas id="legend-gradient-canvas" width="184" height="10"></canvas>
+            <div id="legend-aoa-marker" class="legend-aoa-marker" hidden title="Area of Applicability DI threshold"></div>
+          </div>
+          <div class="legend-ticks mono">
+            <span id="legend-min">—</span>
+            <span id="legend-mid">—</span>
+            <span id="legend-max">—</span>
+          </div>
+          <div class="legend-keys" id="legend-keys">
+            <span class="legend-key" data-legend-key="sensors"><i class="key-swatch key-sensor"></i>Sensor</span>
+            <span class="legend-key" data-legend-key="recommended"><i class="key-swatch key-rec"></i>Suggested</span>
+            <span class="legend-key" data-legend-key="aoaMask"><i class="key-swatch key-hatch"></i>Outside AoA</span>
+          </div>
+        </div>
+
+        <!-- Map Loading / Empty Overlay -->
+        <div id="map-overlay-state" class="map-overlay-state">
+          <div class="overlay-card">
+            <div class="overlay-spinner" id="map-spinner"></div>
+            <div class="overlay-message" id="map-overlay-message">Initializing Newcastle Urban Observatory demo…</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Draggable Vertical Splitter -->
+    <div
+      id="split-resizer"
+      class="split-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize map and report panels"
+      aria-valuemin="30"
+      aria-valuemax="72"
+      aria-valuenow="50"
+      tabindex="0"
+      title="Drag to resize · Double-click to reset 50/50"
+    >
+      <span class="split-resizer-grip" aria-hidden="true"></span>
+    </div>
+
+    <!-- Right Pane: Independently Scrollable 3-Tab Editorial Report -->
+    <main class="report-shell" id="report-shell" aria-label="Scientific evaluation and diagnostics">
+      <nav class="analytics-tabs" role="tablist" aria-label="Report sections">
+        <div class="tab-with-help">
+          <button type="button" class="analytics-tab active" data-tab="geo-ablation" role="tab" aria-selected="true">
+            Geography Check
+          </button>
+          <button type="button" class="help-tip" data-tip="Compares real city map density against a shifted 'fake map' control to confirm gains come from true geography, not spatial memorization." aria-label="About Geography Check">?</button>
+        </div>
+        <button type="button" class="analytics-tab" data-tab="benchmark" role="tab" aria-selected="false">
+          Model Benchmark
+        </button>
+        <button type="button" class="analytics-tab" data-tab="placement" role="tab" aria-selected="false">
+          Sensor Expansion
+        </button>
+      </nav>
+
+      <div class="report-body">
+        <!-- Tab 1 (Default Active): Geography Check (Geohunter Placebo + Top Feature Drivers) -->
+        <section class="tab-pane active" id="pane-geo-ablation" role="tabpanel">
+          <div id="geo-verdict-slot" class="geo-verdict-slot"></div>
+          <div class="report-spread spread-geo">
+            <div id="geo-ablation-container" class="report-col">
+              <div class="empty-state">
+                Run an experiment with <strong>Geo Ablation</strong> enabled to verify whether urban geography outperforms the Fake Map placebo.
+              </div>
+            </div>
+            <div id="feature-importance-container" class="report-col">
+              <div class="empty-state">
+                Top feature drivers will appear once a tree-based or hybrid model completes.
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- Tab 2: Model Benchmark + Conditional Leakage Footnote -->
-      <section class="tab-pane" id="pane-benchmark" role="tabpanel" hidden>
-        <div id="benchmark-table-container" class="table-scroll">
-          <div class="empty-state">Run an experiment to compare spatial interpolation models.</div>
-        </div>
-        <div id="leakage-banner" class="leakage-footnote" hidden></div>
-      </section>
-
-      <!-- Tab 3: Sensor Expansion (Ranked Placement Table + Sparsity Degradation Curve) -->
-      <section class="tab-pane" id="pane-placement" role="tabpanel" hidden>
-        <div class="report-spread spread-placement">
-          <div id="placement-table-container" class="report-col table-scroll">
-            <div class="empty-state">Recommended monitoring sites will appear here after running an experiment.</div>
+        <!-- Tab 2: Model Benchmark + Conditional Leakage Footnote -->
+        <section class="tab-pane" id="pane-benchmark" role="tabpanel" hidden>
+          <div id="benchmark-table-container" class="table-scroll">
+            <div class="empty-state">Run an experiment to compare spatial interpolation models.</div>
           </div>
-          <div id="sparsity-chart-container" class="report-col">
-            <div class="empty-state">Sparsity degradation curve has not been run yet.</div>
-          </div>
-        </div>
-      </section>
-    </div>
-  </main>
+          <div id="leakage-banner" class="leakage-footnote" hidden></div>
+        </section>
 
-  <!-- Zone D: Right Slide-Over Drawer (Closed by Default) -->
+        <!-- Tab 3: Sensor Expansion (Ranked Placement Table + Sparsity Degradation Curve) -->
+        <section class="tab-pane" id="pane-placement" role="tabpanel" hidden>
+          <div class="report-spread spread-placement">
+            <div id="placement-table-container" class="report-col table-scroll">
+              <div class="empty-state">Recommended monitoring sites will appear here after running an experiment.</div>
+            </div>
+            <div id="sparsity-chart-container" class="report-col">
+              <div class="empty-state">Sparsity degradation curve has not been run yet.</div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Right Slide-Over Drawer (Closed by Default) -->
   <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
   <aside id="config-drawer" class="slide-drawer" role="dialog" aria-modal="true" aria-label="Experiment configuration and data quality" hidden>
     <div class="drawer-header">
@@ -359,10 +410,13 @@
             <div class="micro-label">Validation</div>
             <div class="form-row-2">
               <div class="form-group">
-                <label for="cfg-cv">CV Strategy</label>
+                <div class="label-with-help">
+                  <label for="cfg-cv">CV Strategy</label>
+                  <button type="button" class="help-tip" data-tip="Spatial Block and LOSO hold out entire neighborhoods or sensors to prevent spatial data leakage." aria-label="About CV Strategy">?</button>
+                </div>
                 <select id="cfg-cv" name="cv_strategy">
-                  <option value="spatial_block" selected>Spatial Block CV</option>
-                  <option value="loso">LOSO (Spatial)</option>
+                  <option value="loso" selected>LOSO (Spatial)</option>
+                  <option value="spatial_block">Spatial Block CV</option>
                   <option value="random_kfold">Random K-Fold (Ablation)</option>
                 </select>
               </div>
@@ -377,7 +431,10 @@
             <div class="micro-label">Geohunter Urban Context</div>
             <div class="drawer-stack">
               <div class="form-group">
-                <label for="cfg-geo-mode">Geographic Feature Mode</label>
+                <div class="label-with-help">
+                  <label for="cfg-geo-mode">Geographic Feature Mode</label>
+                  <button type="button" class="help-tip" data-tip="Controls how OpenStreetMap roads and places enter the model: smooth KDE density, cell counts, shifted placebo map, or none." aria-label="About Geographic Feature Mode">?</button>
+                </div>
                 <select id="cfg-geo-mode" name="geo_feature_mode">
                   <option value="kde" selected>KDE Density (points/km&sup2;)</option>
                   <option value="cell_count">Cell Count (sjoin)</option>
@@ -402,12 +459,18 @@
 
               <div class="toggle-list">
                 <label class="toggle-row" id="cfg-tune-nested-row">
-                  <span class="toggle-label">Nested Spatial CV bandwidth tuning</span>
+                  <span class="toggle-label-wrap">
+                    <span class="toggle-label">Nested Spatial CV bandwidth tuning</span>
+                    <button type="button" class="help-tip" data-tip="Picks the kernel smoothing radius strictly inside each training fold to prevent data leakage." aria-label="About Nested Spatial CV bandwidth tuning">?</button>
+                  </span>
                   <input type="checkbox" id="cfg-tune-nested" class="toggle-input" checked />
                   <span class="toggle-switch" aria-hidden="true"></span>
                 </label>
                 <label class="toggle-row">
-                  <span class="toggle-label">Run Geo Ablation (Fake Map placebo)</span>
+                  <span class="toggle-label-wrap">
+                    <span class="toggle-label">Run Geo Ablation (Fake Map placebo)</span>
+                    <button type="button" class="help-tip" data-tip="Runs the Shifted-Map Placebo test alongside real map density and no-geography baselines." aria-label="About Run Geo Ablation">?</button>
+                  </span>
                   <input type="checkbox" id="cfg-geo-ablation" class="toggle-input" checked />
                   <span class="toggle-switch" aria-hidden="true"></span>
                 </label>
@@ -661,6 +724,9 @@
       </form>
     </div>
   </div>
+
+  <!-- Global Fixed-Position Help Tooltip (Never Clipped by Overflow Containers) -->
+  <div id="ui-help-tooltip" class="ui-help-tooltip" role="tooltip" hidden></div>
 
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>

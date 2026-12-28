@@ -108,6 +108,10 @@ const el = {
   cfgSuggestions: document.getElementById("cfg-suggestions"),
   btnRun: document.getElementById("btn-run-experiment"),
 
+  // Split Workspace
+  workspaceSplit: document.getElementById("workspace-split"),
+  splitResizer: document.getElementById("split-resizer"),
+
   // Map Canvas & Controls
   kdeLayerSelectWrap: document.getElementById("kde-layer-select-wrap"),
   kdeLayerSelect: document.getElementById("kde-layer-select"),
@@ -116,6 +120,7 @@ const el = {
   mapViewport: document.getElementById("map-viewport"),
   mapCanvas: document.getElementById("spatial-map-canvas"),
   mapTooltip: document.getElementById("map-tooltip"),
+  mapZoomHint: document.getElementById("map-zoom-hint"),
   mapLegend: document.getElementById("map-legend"),
   legendTitle: document.getElementById("legend-title"),
   legendCanvas: document.getElementById("legend-gradient-canvas"),
@@ -177,7 +182,8 @@ const el = {
   btnUseStaticMode: document.getElementById("btn-use-static-mode"),
   btnConnectLive: document.getElementById("btn-connect-live"),
 
-  // Toasts
+  // Global Help Tooltip & Toasts
+  helpTooltip: document.getElementById("ui-help-tooltip"),
   toastContainer: document.getElementById("toast-container"),
 };
 
@@ -186,6 +192,7 @@ const mapRenderer = new SpatialMapRenderer({
   canvas: el.mapCanvas,
   viewport: el.mapViewport,
   tooltipEl: el.mapTooltip,
+  zoomHintEl: el.mapZoomHint,
   legendEl: el.mapLegend,
   legendTitleEl: el.legendTitle,
   legendCanvas: el.legendCanvas,
@@ -1106,11 +1113,226 @@ el.uploadModal.addEventListener("click", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closeAllPopovers();
+    hideHelpTooltip();
     if (state.drawerOpen) closeDrawer();
     if (!el.uploadModal.hidden) closeUploadModal();
     if (el.backendModal && !el.backendModal.hidden) closeBackendModal();
   }
 });
+
+// ============================================================================
+// Resizable 50/50 Split Workspace (Persisted in localStorage)
+// ============================================================================
+
+const SPLIT_STORAGE_KEY = "sensingbee_split_pct";
+const SPLIT_MIN_PCT = 30;
+const SPLIT_MAX_PCT = 72;
+const SPLIT_DEFAULT_PCT = 50;
+
+function initSplitResizer() {
+  if (!el.workspaceSplit || !el.splitResizer) return;
+
+  let currentPct = SPLIT_DEFAULT_PCT;
+  try {
+    const raw = window.localStorage.getItem(SPLIT_STORAGE_KEY);
+    if (raw !== null && raw !== "") {
+      const saved = Number(raw);
+      if (Number.isFinite(saved) && saved >= SPLIT_MIN_PCT && saved <= SPLIT_MAX_PCT) {
+        currentPct = saved;
+      }
+    }
+  } catch {
+    currentPct = SPLIT_DEFAULT_PCT;
+  }
+
+  const applyPct = (pct, persist = false) => {
+    currentPct = Math.max(SPLIT_MIN_PCT, Math.min(SPLIT_MAX_PCT, pct));
+    const rounded = Number(currentPct.toFixed(2));
+    el.workspaceSplit.style.setProperty("--split-left-pct", `${rounded}%`);
+    el.splitResizer.setAttribute("aria-valuenow", String(Math.round(rounded)));
+    if (persist) {
+      try {
+        window.localStorage.setItem(SPLIT_STORAGE_KEY, String(rounded));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
+
+  applyPct(currentPct, false);
+
+  let isDragging = false;
+
+  const stopDrag = () => {
+    if (!isDragging) return;
+    isDragging = false;
+    document.body.classList.remove("is-resizing");
+    el.splitResizer.classList.remove("is-dragging");
+    applyPct(currentPct, true);
+  };
+
+  el.splitResizer.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    isDragging = true;
+    document.body.classList.add("is-resizing");
+    el.splitResizer.classList.add("is-dragging");
+    if (typeof el.splitResizer.setPointerCapture === "function") {
+      try {
+        el.splitResizer.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if pointer capture is unsupported
+      }
+    }
+  });
+
+  el.splitResizer.addEventListener("pointermove", (e) => {
+    if (!isDragging) return;
+    const rect = el.workspaceSplit.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const nextPct = ((e.clientX - rect.left) / rect.width) * 100;
+    applyPct(nextPct, false);
+  });
+
+  el.splitResizer.addEventListener("pointerup", stopDrag);
+  el.splitResizer.addEventListener("pointercancel", stopDrag);
+
+  el.splitResizer.addEventListener("dblclick", () => {
+    applyPct(SPLIT_DEFAULT_PCT, true);
+  });
+
+  el.splitResizer.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      applyPct(currentPct - 2, true);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      applyPct(currentPct + 2, true);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      applyPct(SPLIT_MIN_PCT, true);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      applyPct(SPLIT_MAX_PCT, true);
+    } else if (e.key === "Enter" || e.key === "0") {
+      e.preventDefault();
+      applyPct(SPLIT_DEFAULT_PCT, true);
+    }
+  });
+}
+
+// ============================================================================
+// Global Fixed-Position (?) Help Tooltip Manager
+// ============================================================================
+
+let activeHelpTrigger = null;
+let pinnedHelpTrigger = null;
+
+function positionHelpTooltip(triggerEl) {
+  if (!el.helpTooltip || !triggerEl) return;
+  const rect = triggerEl.getBoundingClientRect();
+  const gap = 8;
+  const pad = 10;
+
+  const tipRect = el.helpTooltip.getBoundingClientRect();
+  let left = rect.left + rect.width * 0.5 - tipRect.width * 0.5;
+  left = Math.max(pad, Math.min(window.innerWidth - tipRect.width - pad, left));
+
+  let top = rect.top - tipRect.height - gap;
+  if (top < pad) {
+    top = rect.bottom + gap;
+  }
+  if (top + tipRect.height > window.innerHeight - pad) {
+    top = Math.max(pad, window.innerHeight - tipRect.height - pad);
+  }
+
+  el.helpTooltip.style.left = `${Math.round(left)}px`;
+  el.helpTooltip.style.top = `${Math.round(top)}px`;
+}
+
+function showHelpTooltip(triggerEl) {
+  if (!el.helpTooltip || !triggerEl) return;
+  const text = triggerEl.getAttribute("data-tip");
+  if (!text) return;
+
+  if (activeHelpTrigger && activeHelpTrigger !== triggerEl) {
+    activeHelpTrigger.classList.remove("is-open");
+  }
+  activeHelpTrigger = triggerEl;
+  triggerEl.classList.add("is-open");
+  el.helpTooltip.textContent = text;
+  el.helpTooltip.hidden = false;
+  positionHelpTooltip(triggerEl);
+}
+
+function hideHelpTooltip() {
+  if (activeHelpTrigger) {
+    activeHelpTrigger.classList.remove("is-open");
+    activeHelpTrigger = null;
+  }
+  pinnedHelpTrigger = null;
+  if (el.helpTooltip) {
+    el.helpTooltip.hidden = true;
+  }
+}
+
+function initHelpTooltips() {
+  if (!el.helpTooltip) return;
+
+  document.addEventListener("mouseover", (e) => {
+    const trigger = e.target.closest?.(".help-tip");
+    if (trigger && trigger !== activeHelpTrigger) {
+      showHelpTooltip(trigger);
+    }
+  });
+
+  document.addEventListener("mouseout", (e) => {
+    const trigger = e.target.closest?.(".help-tip");
+    if (trigger && trigger === activeHelpTrigger && trigger !== pinnedHelpTrigger) {
+      hideHelpTooltip();
+    }
+  });
+
+  document.addEventListener("focusin", (e) => {
+    const trigger = e.target.closest?.(".help-tip");
+    if (trigger) {
+      showHelpTooltip(trigger);
+    }
+  });
+
+  document.addEventListener("focusout", (e) => {
+    const trigger = e.target.closest?.(".help-tip");
+    if (trigger && trigger === activeHelpTrigger && trigger !== pinnedHelpTrigger) {
+      hideHelpTooltip();
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    const trigger = e.target.closest?.(".help-tip");
+    if (trigger) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (pinnedHelpTrigger === trigger) {
+        hideHelpTooltip();
+      } else {
+        pinnedHelpTrigger = trigger;
+        showHelpTooltip(trigger);
+      }
+      return;
+    }
+    if (activeHelpTrigger) {
+      hideHelpTooltip();
+    }
+  });
+
+  window.addEventListener("scroll", () => {
+    if (activeHelpTrigger) hideHelpTooltip();
+  }, true);
+
+  window.addEventListener("resize", () => {
+    if (activeHelpTrigger) positionHelpTooltip(activeHelpTrigger);
+  });
+}
 
 function wireDropzone(fileInput, labelEl, defaultTitle) {
   const dropzone = fileInput.closest(".dropzone");
@@ -1227,5 +1449,7 @@ el.uploadForm.addEventListener("submit", async (e) => {
   }
 });
 
-// Start Workbench
+// Initialize Interactive Layout & Start Workbench
+initSplitResizer();
+initHelpTooltips();
 bootstrap();

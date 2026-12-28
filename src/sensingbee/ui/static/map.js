@@ -286,6 +286,11 @@ export class SpatialMapRenderer {
     this.scaleBarEl = options.scaleBarEl;
     this.scaleLabelEl = options.scaleLabelEl;
     this.scaleLineEl = options.scaleLineEl;
+    this.zoomHintEl =
+      options.zoomHintEl ||
+      (this.viewport ? this.viewport.querySelector("#map-zoom-hint") : null);
+    this._zoomHintTimer = null;
+    this._zoomHintHideTimer = null;
 
     this.ctx = this.canvas.getContext("2d");
     this.result = null;
@@ -426,12 +431,17 @@ export class SpatialMapRenderer {
       "wheel",
       (e) => {
         if (!this.result) return;
-        e.preventDefault();
-        const rect = this.canvas.getBoundingClientRect();
-        const px = e.clientX - rect.left;
-        const py = e.clientY - rect.top;
-        const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-        this.zoomAt(px, py, factor);
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          this._hideZoomHint();
+          const rect = this.canvas.getBoundingClientRect();
+          const px = e.clientX - rect.left;
+          const py = e.clientY - rect.top;
+          const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+          this.zoomAt(px, py, factor);
+        } else {
+          this._showZoomHint();
+        }
       },
       { passive: false }
     );
@@ -457,6 +467,46 @@ export class SpatialMapRenderer {
         this.render();
       }
     });
+  }
+
+  _showZoomHint() {
+    if (!this.zoomHintEl) return;
+    const isMac =
+      typeof navigator !== "undefined" &&
+      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+    this.zoomHintEl.textContent = isMac
+      ? "Hold ⌘ + scroll to zoom"
+      : "Hold Ctrl + scroll to zoom";
+
+    if (this._zoomHintHideTimer) {
+      window.clearTimeout(this._zoomHintHideTimer);
+      this._zoomHintHideTimer = null;
+    }
+    this.zoomHintEl.hidden = false;
+    // Trigger opacity transition cleanly
+    window.requestAnimationFrame(() => {
+      if (this.zoomHintEl) this.zoomHintEl.classList.add("is-visible");
+    });
+
+    if (this._zoomHintTimer) window.clearTimeout(this._zoomHintTimer);
+    this._zoomHintTimer = window.setTimeout(() => {
+      this._hideZoomHint();
+    }, 1500);
+  }
+
+  _hideZoomHint() {
+    if (!this.zoomHintEl) return;
+    if (this._zoomHintTimer) {
+      window.clearTimeout(this._zoomHintTimer);
+      this._zoomHintTimer = null;
+    }
+    this.zoomHintEl.classList.remove("is-visible");
+    if (this._zoomHintHideTimer) window.clearTimeout(this._zoomHintHideTimer);
+    this._zoomHintHideTimer = window.setTimeout(() => {
+      if (this.zoomHintEl && !this.zoomHintEl.classList.contains("is-visible")) {
+        this.zoomHintEl.hidden = true;
+      }
+    }, 200);
   }
 
   projectLonLat(lon, lat) {
