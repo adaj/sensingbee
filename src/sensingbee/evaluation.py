@@ -14,6 +14,7 @@ from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_err
 from sklearn.model_selection import KFold
 
 from sensingbee.kde import (
+    apply_temporal_interactions,
     compute_cell_count_features,
     compute_kde_feature_matrix,
     generate_fake_poi_catalog,
@@ -89,8 +90,16 @@ def iter_spatial_splits(
         unique_coords = np.vstack(
             [np.mean(coords[sensor_to_rows[s]], axis=0) for s in unique_sensors]
         )
-        km = KMeans(n_clusters=k_eff, n_init=10, random_state=int(random_state))
-        labels = km.fit_predict(unique_coords)
+        n_distinct = len(np.unique(np.round(unique_coords, 6), axis=0))
+        if n_distinct < 2:
+            # Degenerate all-coincident coordinates: deterministic sensor-index grouping
+            labels = np.arange(n_unique, dtype=int) % k_eff
+        else:
+            km_k = min(k_eff, n_distinct)
+            km = KMeans(n_clusters=km_k, n_init=10, random_state=int(random_state))
+            labels = km.fit_predict(unique_coords)
+            if len(set(labels.tolist())) < 2:
+                labels = np.arange(n_unique, dtype=int) % k_eff
 
         all_idx = np.arange(n_rows, dtype=int)
         for cluster_id in sorted(set(labels.tolist())):
@@ -117,9 +126,9 @@ def compute_morans_i(
     coords = np.asarray(coords_metric, dtype=float)
     res = np.asarray(residuals, dtype=float).ravel()
     n = len(res)
-    if n < 3 or len(coords) != n:
+    if int(k) < 1 or n < 3 or coords.ndim != 2 or coords.shape[1] != 2 or len(coords) != n:
         return None
-    if not np.all(np.isfinite(res)):
+    if not (np.all(np.isfinite(res)) and np.all(np.isfinite(coords))):
         return None
 
     z = res - float(np.mean(res))
@@ -133,8 +142,11 @@ def compute_morans_i(
     if idxs.ndim == 1:
         idxs = idxs[:, None]
 
-    # Exclude self (column 0, or row index match)
-    nbr_idxs = idxs[:, 1 : k_eff + 1]
+    # Explicitly exclude own row_id (handles coincident sensor coordinates accurately)
+    row_ids = np.arange(n)[:, None]
+    is_self = idxs == row_ids
+    order = np.argsort(is_self.astype(np.int8), axis=1, kind="stable")[:, :k_eff]
+    nbr_idxs = np.take_along_axis(idxs, order, axis=1)
     weight = 1.0 / float(k_eff)
 
     # Numerator: sum_i sum_{j in N(i)} w_ij * z_i * z_j
@@ -152,13 +164,13 @@ def _filter_aux_for_fold(
     aux_data: AuxDataMapping | None,
     test_sensor_names: set[str],
     test_coords: np.ndarray,
-) -> dict[str, tuple[np.ndarray, np.ndarray]] | None:
+) -> AuxDataMapping | None:
     """Strictly remove all test-fold sensors from auxiliary cross-sensor tables."""
     if not aux_data:
         return None
 
     test_tree = cKDTree(test_coords) if len(test_coords) > 0 else None
-    filtered: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    filtered: AuxDataMapping = {}
 
     for var_name, payload in aux_data.items():
         a_coords = np.asarray(payload[0], dtype=float)
@@ -167,8 +179,9 @@ def _filter_aux_for_fold(
             continue
 
         keep = np.ones(len(a_coords), dtype=bool)
-        if len(payload) >= 3 and payload[2] is not None:
-            a_names = np.asarray(payload[2], dtype=str)
+        has_names = len(payload) >= 3 and payload[2] is not None
+        a_names = np.asarray(payload[2], dtype=str) if has_names else None
+        if a_names is not None:
             keep &= ~np.isin(a_names, list(test_sensor_names))
 
         if test_tree is not None and np.any(keep):
@@ -176,7 +189,10 @@ def _filter_aux_for_fold(
             keep &= np.asarray(dists, dtype=float) > 1e-6
 
         if np.any(keep):
-            filtered[var_name] = (a_coords[keep], a_vals[keep])
+            if a_names is not None:
+                filtered[var_name] = (a_coords[keep], a_vals[keep], a_names[keep])
+            else:
+                filtered[var_name] = (a_coords[keep], a_vals[keep])
 
     return filtered if filtered else None
 
@@ -221,6 +237,9 @@ def evaluate_model_cv(
     kde_kernel: KDEKernel = "gaussian",
     tune_bandwidth_nested: bool = False,
     fold_bandwidths_out: list[float] | None = None,
+    oof_nearest_m_out: list[float] | None = None,
+    include_temporal_interactions: bool = False,
+    timestamp_used: str | None = None,
 ) -> tuple[ModelMetrics, np.ndarray, np.ndarray, np.ndarray]:
     """Evaluate a spatial model with strict per-fold fitting and zero spatial leakage.
 
@@ -250,6 +269,10 @@ def evaluate_model_cv(
             random_state=random_state,
         )
     )
+    if not splits:
+        raise ValueError(
+            f"CV strategy '{strategy}' yielded zero valid splits for {n} observations."
+        )
 
     use_dynamic_kde = (
         kde_poi_catalog is not None
@@ -298,6 +321,9 @@ def evaluate_model_cv(
                     strategy=inner_strategy,
                     n_splits=min(int(n_splits), max(2, len(train_idx) // 2)),
                     random_state=random_state,
+                    X_base=X_tr,
+                    include_temporal_interactions=include_temporal_interactions,
+                    timestamp_used=timestamp_used,
                 )
             else:
                 fold_bw = bw_candidates[len(bw_candidates) // 2]
@@ -319,6 +345,9 @@ def evaluate_model_cv(
                 bandwidth_m=fold_bw,
                 kernel=kde_kernel,
             )
+            if include_temporal_interactions:
+                kde_tr = apply_temporal_interactions(kde_tr, timestamp_used)
+                kde_te = apply_temporal_interactions(kde_te, timestamp_used)
             X_tr = _concat_feature_frames(X_tr, kde_tr)
             X_te = _concat_feature_frames(X_te, kde_te)
 
@@ -345,11 +374,17 @@ def evaluate_model_cv(
     valid_mask = np.isfinite(oof_preds)
     if not np.all(valid_mask):
         oof_preds[~valid_mask] = float(np.mean(y_arr))
-        oof_nearest_m[~valid_mask] = float(np.nanmedian(oof_nearest_m))
+    finite_nn = oof_nearest_m[np.isfinite(oof_nearest_m)]
+    fallback_nn = float(np.median(finite_nn)) if finite_nn.size > 0 else 1.0
+    oof_nearest_m = np.where(np.isfinite(oof_nearest_m), oof_nearest_m, fallback_nn)
 
-    # Cross-conformal out-of-sample intervals (each fold calibrated on other folds' residuals)
-    oof_lower = np.empty(n, dtype=float)
-    oof_upper = np.empty(n, dtype=float)
+    if oof_nearest_m_out is not None:
+        oof_nearest_m_out.clear()
+        oof_nearest_m_out.extend(oof_nearest_m.tolist())
+
+    # Cross-conformal out-of-sample intervals (initialized safely to NaN, never uninitialized memory)
+    oof_lower = np.full(n, np.nan, dtype=float)
+    oof_upper = np.full(n, np.nan, dtype=float)
     for _, test_idx in splits:
         cal_mask = np.ones(n, dtype=bool)
         cal_mask[test_idx] = False
@@ -361,6 +396,9 @@ def evaluate_model_cv(
         lo, hi, _ = cal.predict_intervals(oof_preds[test_idx], scale_proxy=oof_nearest_m[test_idx])
         oof_lower[test_idx] = lo
         oof_upper[test_idx] = hi
+
+    if not (np.all(np.isfinite(oof_lower)) and np.all(np.isfinite(oof_upper))):
+        raise RuntimeError("Conformal OOF calibration produced non-finite interval bounds.")
 
     rmse = float(root_mean_squared_error(y_arr, oof_preds))
     mae = float(mean_absolute_error(y_arr, oof_preds))
@@ -401,51 +439,90 @@ def run_sparsity_stress_test(
     model_kwargs: dict[str, Any] | None = None,
     confidence_level: float = 0.90,
     random_state: int = 42,
+    kde_poi_catalog: dict[str, gpd.GeoDataFrame] | None = None,
+    kde_categories: Sequence[str] | None = None,
+    kde_bandwidths_m: Sequence[float] | None = None,
+    kde_kernel: KDEKernel = "gaussian",
+    tune_bandwidth_nested: bool = False,
+    include_temporal_interactions: bool = False,
+    timestamp_used: str | None = None,
 ) -> list[SparsityPoint]:
-    """Evaluate degradation of interpolation accuracy and uncertainty under sensor thinning."""
+    """Evaluate degradation of interpolation accuracy and uncertainty under sensor thinning.
+
+    Subsamples unique sensors monotonically across ``sparsity_fractions``, filters both
+    named (3-tuple) and coordinate-only (2-tuple) auxiliary tables strictly to retained
+    sensors, and re-runs nested KDE bandwidth selection inside each thinned subset so
+    dropped sensors never leak into bandwidth tuning.
+    """
     coords = np.asarray(coords_metric, dtype=float)
     y_arr = np.asarray(y, dtype=float).ravel()
     names = np.asarray(sensor_names, dtype=str)
-    n_total = len(y_arr)
+
+    unique_sensors = sorted(set(names.tolist()))
+    n_unique_total = len(unique_sensors)
+    if n_unique_total < 4:
+        return []
 
     results: list[SparsityPoint] = []
-    # Deterministic permutation so nested subsets shrink monotonically as fraction drops
+    # Deterministic permutation of unique sensors so nested subsets shrink monotonically
     rng = np.random.default_rng(int(random_state))
-    perm = rng.permutation(n_total)
+    perm_sensors = np.asarray(unique_sensors, dtype=str)[rng.permutation(n_unique_total)]
 
     for frac in sparsity_fractions:
+        if not np.isfinite(frac) or frac <= 0.0:
+            continue
         f = float(np.clip(frac, 0.05, 1.0))
-        n_keep = max(4, int(round(f * n_total)))
-        n_keep = min(n_keep, n_total)
+        n_keep = max(4, int(round(f * n_unique_total)))
+        n_keep = min(n_keep, n_unique_total)
         if n_keep < 4:
             continue
 
-        sub_idx = np.sort(perm[:n_keep]) if n_keep < n_total else np.arange(n_total)
+        if n_keep < n_unique_total:
+            kept_set = set(perm_sensors[:n_keep].tolist())
+            sub_idx = np.flatnonzero(np.isin(names, list(kept_set)))
+        else:
+            kept_set = set(unique_sensors)
+            sub_idx = np.arange(len(y_arr), dtype=int)
+
         sub_coords = coords[sub_idx]
         sub_y = y_arr[sub_idx]
         sub_names = names[sub_idx]
         sub_urban = _slice_urban(X_urban, sub_idx)
 
-        # Keep only auxiliary observations belonging to retained sensors
+        # Keep auxiliary observations excluding ONLY sensors dropped at this sparsity fraction
         sub_aux: AuxDataMapping | None = None
         if aux_data:
-            kept_set = set(sub_names.tolist())
-            sub_aux_dict: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
-            for var_name, payload in aux_data.items():
-                a_coords = np.asarray(payload[0], dtype=float)
-                a_vals = np.asarray(payload[1], dtype=float).ravel()
-                if len(payload) >= 3 and payload[2] is not None:
-                    a_names = np.asarray(payload[2], dtype=str)
-                    keep_a = np.isin(a_names, list(kept_set))
-                    if np.any(keep_a):
-                        sub_aux_dict[var_name] = (a_coords[keep_a], a_vals[keep_a], a_names[keep_a])
-                else:
-                    sub_aux_dict[var_name] = (
-                        a_coords,
-                        a_vals,
-                        np.array([f"aux_{i}" for i in range(len(a_vals))]),
-                    )
-            sub_aux = sub_aux_dict if sub_aux_dict else None
+            if n_keep >= n_unique_total:
+                sub_aux = aux_data
+            else:
+                dropped_sensors = set(unique_sensors) - kept_set
+                dropped_mask = np.isin(names, list(dropped_sensors))
+                dropped_coords = coords[dropped_mask]
+                dropped_tree = cKDTree(dropped_coords) if len(dropped_coords) > 0 else None
+                sub_aux_dict: AuxDataMapping = {}
+                for var_name, payload in aux_data.items():
+                    a_coords = np.asarray(payload[0], dtype=float)
+                    a_vals = np.asarray(payload[1], dtype=float).ravel()
+                    if len(a_coords) == 0:
+                        continue
+                    if len(payload) >= 3 and payload[2] is not None:
+                        a_names = np.asarray(payload[2], dtype=str)
+                        keep_a = ~np.isin(a_names, list(dropped_sensors))
+                        if np.any(keep_a):
+                            sub_aux_dict[var_name] = (
+                                a_coords[keep_a],
+                                a_vals[keep_a],
+                                a_names[keep_a],
+                            )
+                    else:
+                        if dropped_tree is not None:
+                            d_drop, _ = dropped_tree.query(a_coords, k=1)
+                            keep_a = np.asarray(d_drop, dtype=float) > 1e-6
+                        else:
+                            keep_a = np.ones(len(a_coords), dtype=bool)
+                        if np.any(keep_a):
+                            sub_aux_dict[var_name] = (a_coords[keep_a], a_vals[keep_a])
+                sub_aux = sub_aux_dict if sub_aux_dict else None
 
         eff_splits = min(int(n_splits), max(2, n_keep // 2))
         for m_name in models:
@@ -461,6 +538,13 @@ def run_sparsity_stress_test(
                 model_kwargs=model_kwargs,
                 confidence_level=confidence_level,
                 random_state=random_state,
+                kde_poi_catalog=kde_poi_catalog,
+                kde_categories=kde_categories,
+                kde_bandwidths_m=kde_bandwidths_m,
+                kde_kernel=kde_kernel,
+                tune_bandwidth_nested=tune_bandwidth_nested,
+                include_temporal_interactions=include_temporal_interactions,
+                timestamp_used=timestamp_used,
             )
             results.append(
                 SparsityPoint(

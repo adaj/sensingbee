@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
 
-from sensingbee import ExperimentSpec, load_newcastle_demo_dataset, run_experiment
+from sensingbee import ExperimentSpec, __version__, load_newcastle_demo_dataset, run_experiment
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STATIC_SRC = REPO_ROOT / "src" / "sensingbee" / "ui" / "static"
@@ -100,6 +101,13 @@ def _precompute_specs(dataset_id: str) -> list[tuple[str, ExperimentSpec]]:
 
 def build_static_site(out_dir: Path, quick: bool = False) -> Path:
     """Copy UI assets with relative paths and precompute Newcastle JSON bundle."""
+    if not STATIC_SRC.exists() or not STATIC_SRC.is_dir():
+        raise FileNotFoundError(f"Static UI source directory does not exist: {STATIC_SRC}")
+
+    resolved_out = out_dir.resolve()
+    if resolved_out in {Path("/"), REPO_ROOT.resolve(), STATIC_SRC.resolve()}:
+        raise ValueError(f"Refusing to overwrite protected directory: {resolved_out}")
+
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -111,8 +119,8 @@ def build_static_site(out_dir: Path, quick: bool = False) -> Path:
             if src_file.name == "index.html":
                 html = src_file.read_text(encoding="utf-8")
                 # Rewrite FastAPI /static/ mount paths to relative ./ paths for GitHub Pages subpaths
-                html = html.replace('href="/static/', 'href="./')
-                html = html.replace('src="/static/', 'src="./')
+                html = re.sub(r"""(href|src)=(["'])/static/""", r"\1=\2./", html)
+                html = re.sub(r"""url\((["']?)/static/""", r"url(\1./", html)
                 dst_file.write_text(html, encoding="utf-8")
             else:
                 shutil.copy2(src_file, dst_file)
@@ -155,7 +163,7 @@ def build_static_site(out_dir: Path, quick: bool = False) -> Path:
         )
 
     manifest = {
-        "version": "2.0.0a1",
+        "version": __version__,
         "mode": "static",
         "default_key": manifest_entries[0]["key"],
         "dataset": summary.model_dump(mode="json"),

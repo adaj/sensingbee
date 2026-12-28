@@ -140,7 +140,11 @@ class IDWInterpolator(SpatialModel):
         X_urban: pd.DataFrame | None = None,
         aux_data: AuxDataMapping | None = None,
     ) -> np.ndarray:
+        if not hasattr(self, "tree_"):
+            raise RuntimeError("IDWInterpolator must be fitted before predict().")
         q = np.asarray(coords_metric, dtype=float)
+        if len(self.train_y_) == 1:
+            return np.full(len(q), float(self.train_y_[0]), dtype=float)
         k = min(self.k_neighbors, len(self.train_y_))
         dists, idxs = self.tree_.query(q, k=k)
         if dists.ndim == 1:
@@ -156,8 +160,9 @@ class IDWInterpolator(SpatialModel):
         preds = np.sum(weights * vals, axis=1)
 
         if np.any(has_zero):
-            first_zero = np.argmax(zero_mask[has_zero], axis=1)
-            preds[has_zero] = vals[has_zero, first_zero]
+            z_sub = zero_mask[has_zero]
+            v_sub = vals[has_zero]
+            preds[has_zero] = np.sum(v_sub * z_sub, axis=1) / np.sum(z_sub, axis=1)
         return preds.astype(float)
 
 
@@ -188,9 +193,18 @@ class OrdinaryKrigingInterpolator(SpatialModel):
             return _exponential_variogram(h, self.nugget_, self.partial_sill_, self.range_)
         return _spherical_variogram(h, self.nugget_, self.partial_sill_, self.range_)
 
+    def _spatial_covariance(self, h: np.ndarray) -> np.ndarray:
+        """Structured spatial covariance C_struct(h) WITHOUT nugget (equals partial_sill at h=0)."""
+        h_arr = np.asarray(h, dtype=float)
+        r = max(float(self.range_), 1e-6)
+        if self.variogram_model == "exponential":
+            return self.partial_sill_ * np.exp(-3.0 * h_arr / r)
+        ratio = np.minimum(h_arr / r, 1.0)
+        return self.partial_sill_ * np.maximum(0.0, 1.0 - (1.5 * ratio - 0.5 * (ratio**3)))
+
     def _covariance(self, h: np.ndarray) -> np.ndarray:
-        sill = self.nugget_ + self.partial_sill_
-        return np.maximum(sill - self._variogram_fn(h), 0.0)
+        """Spatial covariance for off-diagonal / query-to-sample pairs."""
+        return self._spatial_covariance(h)
 
     def fit(
         self,
@@ -208,10 +222,12 @@ class OrdinaryKrigingInterpolator(SpatialModel):
         self.train_y_ = y_arr.copy()
         self.tree_ = cKDTree(self.train_coords_)
         self.y_mean_ = float(np.mean(y_arr))
+        std_y = float(np.std(y_arr))
         var_y = float(np.var(y_arr))
 
-        if len(y_arr) < 3 or var_y <= 1e-12:
+        if len(y_arr) < 3 or std_y < 1e-12 or var_y <= 1e-12:
             self.is_constant_ = True
+            self.variogram_fit_converged_ = False
             self.nugget_ = max(var_y, 1e-6)
             self.partial_sill_ = 0.0
             self.range_ = 1000.0
@@ -220,6 +236,7 @@ class OrdinaryKrigingInterpolator(SpatialModel):
             return self
 
         self.is_constant_ = False
+        self.variogram_fit_converged_ = False
         pw_dists = pdist(coords, metric="euclidean")
         pw_semi = 0.5 * (pdist(y_arr[:, None], metric="euclidean") ** 2)
 
@@ -258,10 +275,10 @@ class OrdinaryKrigingInterpolator(SpatialModel):
 
         if len(self.empirical_lags_) >= 3:
             p0 = [default_nugget, default_psill, default_range]
-            lower_bounds = [1e-6 * var_y, 1e-6 * var_y, max(min_pos * 0.5, 50.0)]
+            lower_bounds = [0.0, 1e-6 * var_y, max(min_pos * 0.5, 50.0)]
             upper_bounds = [0.85 * var_y, 3.0 * var_y, max(2.0 * max_dist, min_pos + 100.0)]
             p0 = [
-                float(np.clip(p0[j], lower_bounds[j] * 1.01, upper_bounds[j] * 0.99))
+                float(np.clip(p0[j], max(lower_bounds[j], 1e-12) * 1.01, upper_bounds[j] * 0.99))
                 for j in range(3)
             ]
             try:
@@ -278,7 +295,8 @@ class OrdinaryKrigingInterpolator(SpatialModel):
                 self.nugget_ = float(popt[0])
                 self.partial_sill_ = float(popt[1])
                 self.range_ = float(popt[2])
-            except Exception:
+                self.variogram_fit_converged_ = True
+            except (RuntimeError, ValueError):
                 self.nugget_ = default_nugget
                 self.partial_sill_ = default_psill
                 self.range_ = default_range
@@ -296,6 +314,8 @@ class OrdinaryKrigingInterpolator(SpatialModel):
         aux_data: AuxDataMapping | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Predict kriging mean and kriging standard deviation at query points."""
+        if not hasattr(self, "tree_"):
+            raise RuntimeError("OrdinaryKrigingInterpolator must be fitted before predict().")
         q = np.asarray(coords_metric, dtype=float)
         n_q = len(q)
         if self.is_constant_ or len(self.train_y_) < 2:
@@ -318,11 +338,12 @@ class OrdinaryKrigingInterpolator(SpatialModel):
         pair_dists = np.hypot(diff[:, :, :, 0], diff[:, :, :, 1])
 
         sill = self.nugget_ + self.partial_sill_
-        cov_mat = self._covariance(pair_dists)
-        # Diagonal regularization for strict numerical stability
+        # Structured covariance off-diagonal (equals partial_sill for coincident distinct sensors);
+        # nugget is independent measurement variance added ONLY on the true diagonal i == j!
+        cov_mat = self._spatial_covariance(pair_dists)
         jitter = max(1e-7 * sill, 1e-9)
         diag_idx = np.arange(k)
-        cov_mat[:, diag_idx, diag_idx] += jitter
+        cov_mat[:, diag_idx, diag_idx] += self.nugget_ + jitter
 
         # Build batched Ordinary Kriging system: (n_q, k+1, k+1)
         A = np.zeros((n_q, k + 1, k + 1), dtype=float)
@@ -330,16 +351,22 @@ class OrdinaryKrigingInterpolator(SpatialModel):
         A[:, :k, k] = 1.0
         A[:, k, :k] = 1.0
 
-        c0 = self._covariance(q_dists)  # (n_q, k)
+        c0 = self._spatial_covariance(q_dists)  # (n_q, k)
         rhs = np.ones((n_q, k + 1), dtype=float)
         rhs[:, :k] = c0
 
         try:
             sol = np.linalg.solve(A, rhs[:, :, None])[:, :, 0]
         except np.linalg.LinAlgError:
-            sol = np.empty((n_q, k + 1), dtype=float)
-            for i in range(n_q):
-                sol[i], *_ = np.linalg.lstsq(A[i], rhs[i], rcond=None)
+            # Ridge fallback before lstsq for near-singular neighbor configurations
+            A_ridge = A.copy()
+            A_ridge[:, diag_idx, diag_idx] += max(1e-4 * sill, 1e-6)
+            try:
+                sol = np.linalg.solve(A_ridge, rhs[:, :, None])[:, :, 0]
+            except np.linalg.LinAlgError:
+                sol = np.empty((n_q, k + 1), dtype=float)
+                for i in range(n_q):
+                    sol[i], *_ = np.linalg.lstsq(A_ridge[i], rhs[i], rcond=None)
 
         weights = sol[:, :k]
         mu = sol[:, k]
@@ -348,11 +375,16 @@ class OrdinaryKrigingInterpolator(SpatialModel):
         k_var = np.maximum(0.0, sill - np.sum(weights * c0, axis=1) - mu)
         stds = np.sqrt(k_var)
 
-        # Exact interpolation at coinciding training coordinates
-        exact_mask = q_dists[:, 0] <= 1e-12
-        if np.any(exact_mask):
-            preds[exact_mask] = nbr_vals[exact_mask, 0]
-            stds[exact_mask] = 0.0
+        # Exact interpolation at coinciding training coordinates when nugget is negligible
+        # (smooth/noiseless field), averaging all coincident replicates safely
+        if self.nugget_ <= 1e-4 * max(sill, 1e-12):
+            zero_mask = q_dists <= 1e-12
+            has_zero = np.any(zero_mask, axis=1)
+            if np.any(has_zero):
+                z_sub = zero_mask[has_zero]
+                v_sub = nbr_vals[has_zero]
+                preds[has_zero] = np.sum(v_sub * z_sub, axis=1) / np.sum(z_sub, axis=1)
+                stds[has_zero] = 0.0
 
         return preds.astype(float), stds.astype(float)
 
@@ -722,10 +754,12 @@ def create_model(name: ModelName, **kwargs: Any) -> SpatialModel:
     sig = inspect.signature(cls.__init__)
     accepted = set(sig.parameters.keys()) - {"self"}
 
-    # Map shared idw_power -> power for IDWInterpolator
+    # Map shared hyperparameters safely per model
     normalized_kwargs = dict(kwargs)
     if name == "idw" and "idw_power" in normalized_kwargs and "power" not in normalized_kwargs:
         normalized_kwargs["power"] = normalized_kwargs["idw_power"]
+    if name == "ordinary_kriging" and "k_neighbors" in normalized_kwargs:
+        normalized_kwargs["k_neighbors"] = max(int(normalized_kwargs["k_neighbors"]), 16)
 
     filtered = {k: v for k, v in normalized_kwargs.items() if k in accepted}
     return cls(**filtered)

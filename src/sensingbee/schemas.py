@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
+
+
+ALLOWED_RESAMPLE_FREQS: frozenset[str] = frozenset(
+    {"15min", "30min", "h", "H", "2h", "6h", "12h", "D", "W", "ME", "M"}
+)
 
 
 ModelName = Literal[
@@ -64,10 +70,13 @@ class DatasetUploadRequest(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=120)
     samples_csv: str = Field(
-        ..., description="CSV with columns: Variable, Sensor Name, Timestamp, Value (optional: Flagged as Suspect Reading)"
+        ...,
+        max_length=16_000_000,
+        description="CSV with columns: Variable, Sensor Name, Timestamp, Value (optional: Flagged as Suspect Reading)",
     )
     sensors_csv: str | None = Field(
         default=None,
+        max_length=16_000_000,
         description="CSV with columns: Sensor Name, lon, lat (or Sensor Centroid Longitude/Latitude)",
     )
     sensors_geojson: dict[str, Any] | None = Field(
@@ -80,8 +89,23 @@ class DatasetUploadRequest(BaseModel):
     )
     resample_freq: str | None = Field(
         default=None,
-        description="Optional pandas resample frequency (e.g. 'D', 'W', 'h')",
+        description="Optional pandas resample frequency (e.g. 'h', '6h', 'D', 'W', 'ME')",
     )
+
+    @field_validator("resample_freq")
+    @classmethod
+    def _valid_resample_freq(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if cleaned not in ALLOWED_RESAMPLE_FREQS:
+            raise ValueError(
+                f"Unsupported resample_freq {v!r}. Allowed frequencies: "
+                f"{sorted(ALLOWED_RESAMPLE_FREQS)}"
+            )
+        return cleaned
 
 
 class ExperimentSpec(BaseModel):
@@ -135,14 +159,31 @@ class ExperimentSpec(BaseModel):
     def _non_empty_models(cls, v: list[ModelName]) -> list[ModelName]:
         if not v:
             raise ValueError("At least one model must be specified.")
-        return v
+        return list(dict.fromkeys(v))
 
     @field_validator("kde_bandwidths_m")
     @classmethod
     def _valid_bandwidths(cls, v: list[float]) -> list[float]:
-        if not v or any(bw <= 0 for bw in v):
-            raise ValueError("kde_bandwidths_m must contain positive metric bandwidths.")
+        if not v or any(
+            (not math.isfinite(float(bw))) or float(bw) <= 0.0 or float(bw) > 100_000.0
+            for bw in v
+        ):
+            raise ValueError(
+                "kde_bandwidths_m must contain finite positive metric bandwidths (<= 100000 m)."
+            )
         return sorted(set(float(bw) for bw in v))
+
+    @field_validator("sparsity_fractions")
+    @classmethod
+    def _valid_sparsity_fractions(cls, v: list[float]) -> list[float]:
+        if not v or any(
+            (not math.isfinite(float(f))) or float(f) <= 0.0 or float(f) > 1.0
+            for f in v
+        ):
+            raise ValueError(
+                "sparsity_fractions must be non-empty finite values in (0.0, 1.0]."
+            )
+        return sorted(set(float(f) for f in v), reverse=True)
 
 
 class ModelMetrics(BaseModel):

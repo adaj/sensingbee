@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
-from scipy.spatial.distance import pdist
+from scipy.spatial.distance import pdist, squareform
 
 
 class SplitConformalCalibrator:
@@ -36,6 +37,12 @@ class SplitConformalCalibrator:
         if not self.local_scaling or scale_proxy is None or self.scale_ref_ is None:
             return np.ones(n, dtype=float)
         arr = np.asarray(scale_proxy, dtype=float).ravel()
+        if len(arr) != n:
+            raise ValueError(
+                f"scale_proxy length ({len(arr)}) does not match prediction length ({n})."
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("scale_proxy contains non-finite (NaN/Inf) values.")
         ratio = np.clip(arr / max(self.scale_ref_, 1.0), 0.0, 3.0)
         # Smooth positive scale in [0.55, 2.05] centered around 1.05 at median spacing
         return 0.55 + 0.50 * ratio
@@ -46,27 +53,44 @@ class SplitConformalCalibrator:
         y_pred: np.ndarray,
         scale_proxy: np.ndarray | None = None,
     ) -> SplitConformalCalibrator:
-        """Fit conformal quantile from out-of-fold residuals."""
+        """Fit exact finite-sample conformal quantile from out-of-fold residuals."""
         yt = np.asarray(y_true, dtype=float).ravel()
         yp = np.asarray(y_pred, dtype=float).ravel()
         if len(yt) == 0 or len(yt) != len(yp):
             raise ValueError("y_true and y_pred must be non-empty arrays of equal length.")
 
+        valid = np.isfinite(yt) & np.isfinite(yp)
+        sp_arr: np.ndarray | None = None
         if self.local_scaling and scale_proxy is not None:
-            sp = np.asarray(scale_proxy, dtype=float).ravel()
-            pos = sp[np.isfinite(sp) & (sp > 0)]
+            sp_arr = np.asarray(scale_proxy, dtype=float).ravel()
+            if len(sp_arr) != len(yt):
+                raise ValueError(
+                    f"scale_proxy length ({len(sp_arr)}) does not match y_true length ({len(yt)})."
+                )
+            valid &= np.isfinite(sp_arr)
+
+        if not np.any(valid):
+            raise ValueError("No finite residual pairs available for conformal calibration.")
+
+        yt_v = yt[valid]
+        yp_v = yp[valid]
+        sp_v = sp_arr[valid] if sp_arr is not None else None
+
+        if self.local_scaling and sp_v is not None:
+            pos = sp_v[sp_v > 0]
             self.scale_ref_ = float(np.median(pos)) if pos.size > 0 else 1.0
         else:
             self.scale_ref_ = None
 
-        abs_residuals = np.abs(yt - yp)
-        scales = self._compute_scale(scale_proxy, len(yt))
+        abs_residuals = np.abs(yt_v - yp_v)
+        scales = self._compute_scale(sp_v, len(yt_v))
         scores = abs_residuals / scales
 
         n = len(scores)
-        # Finite-sample conformal quantile level ceil((n + 1) * (1 - alpha)) / n
-        q_level = min(1.0, float(np.ceil((n + 1) * self.confidence_level) / n))
-        self.q_hat_ = float(max(0.0, np.quantile(scores, q_level, method="higher")))
+        sorted_scores = np.sort(scores)
+        # Exact finite-sample conformal order statistic: ceil((n + 1) * (1 - alpha)) - 1 (0-indexed)
+        rank_idx = min(n - 1, max(0, int(math.ceil((n + 1) * self.confidence_level)) - 1))
+        self.q_hat_ = float(max(0.0, sorted_scores[rank_idx]))
         return self
 
     def predict_intervals(
@@ -130,10 +154,13 @@ class AreaOfApplicability:
         n_samples, n_cols = mat.shape
         if n_samples < 2:
             raise ValueError("AreaOfApplicability requires at least 2 training samples.")
+        if not np.all(np.isfinite(mat)):
+            raise ValueError("AreaOfApplicability training matrix contains non-finite values.")
 
         self.mean_ = np.mean(mat, axis=0)
         std = np.std(mat, axis=0)
-        self.std_ = np.where(std > 1e-9, std, 1.0)
+        zero_var_mask = std <= 1e-9
+        self.std_ = np.where(~zero_var_mask, std, 1.0)
 
         weights = np.ones(n_cols, dtype=float)
         if feature_weights is not None and n_feat > 0:
@@ -144,17 +171,30 @@ class AreaOfApplicability:
                 weights[:n_feat] = np.clip(fw_norm, 0.25, 3.0)
                 # Keep geographic metric coordinates weighted meaningfully
                 weights[n_feat:] = 1.0
+        # Zero-variance training columns must not inject unscaled raw magnitudes into DI
+        weights[zero_var_mask] = 0.0
         self.weights_ = weights
 
         Z_train = ((mat - self.mean_) / self.std_) * self.weights_
         self.tree_ = cKDTree(Z_train)
 
         pw = pdist(Z_train, metric="euclidean")
-        self.d_bar_ = float(np.mean(pw)) if pw.size > 0 and np.mean(pw) > 1e-12 else 1.0
+        pos_pw = pw[pw > 1e-9]
+        self.d_bar_ = float(np.mean(pos_pw)) if pos_pw.size > 0 else 1.0
 
-        # Training leave-one-out nearest neighbor DI
-        nn_dists, _ = self.tree_.query(Z_train, k=2)
-        di_train = nn_dists[:, 1] / self.d_bar_
+        # Compute training nearest non-identical neighbor DI so paired coincident sensors
+        # never collapse q25 == q75 == 0 and drive threshold_ to 1e-6
+        dist_mat = squareform(pw)
+        np.fill_diagonal(dist_mat, np.inf)
+        non_ident_mat = np.where(dist_mat > 1e-9, dist_mat, np.inf)
+        nn_non_ident = np.min(non_ident_mat, axis=1)
+        finite_nn = nn_non_ident[np.isfinite(nn_non_ident)]
+
+        if finite_nn.size >= 2:
+            di_train = finite_nn / self.d_bar_
+        else:
+            nn_dists, _ = self.tree_.query(Z_train, k=2)
+            di_train = nn_dists[:, 1] / self.d_bar_
         self.di_train_ = di_train
 
         if self.threshold_method == "p95":
@@ -168,7 +208,9 @@ class AreaOfApplicability:
                 float(np.max(non_outliers)) if non_outliers.size > 0 else float(np.max(di_train))
             )
 
-        self.threshold_ = max(self.threshold_, 1e-6)
+        # Fallback if all training points were completely identical in weighted space
+        if not math.isfinite(self.threshold_) or self.threshold_ <= 1e-6:
+            self.threshold_ = 1.0
         return self
 
     def score(
@@ -180,6 +222,13 @@ class AreaOfApplicability:
         if not hasattr(self, "tree_"):
             raise RuntimeError("AreaOfApplicability must be fitted before score().")
         mat, _ = self._to_matrix(X_query, coords_metric)
+        if mat.shape[1] != len(self.mean_):
+            raise ValueError(
+                f"Feature count mismatch in AreaOfApplicability.score(): expected "
+                f"{len(self.mean_)} columns, got {mat.shape[1]}."
+            )
+        if not np.all(np.isfinite(mat)):
+            raise ValueError("AreaOfApplicability query matrix contains non-finite values.")
         Z_q = ((mat - self.mean_) / self.std_) * self.weights_
         dists, _ = self.tree_.query(Z_q, k=1)
         di_scores = np.asarray(dists, dtype=float) / self.d_bar_

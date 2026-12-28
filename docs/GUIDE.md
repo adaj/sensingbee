@@ -269,7 +269,7 @@ MPLCONFIGDIR=/tmp/mpl_sensingbee PYTHONPATH=src python3 scripts/generate_guide_f
 # Rodar o estudo completo de Newcastle (RQ1 Ablação Geográfica, RQ2 Escassez e RQ3 Vazamento)
 PYTHONPATH=src python3 scripts/run_newcastle_study.py --out outputs/newcastle_study
 
-# Executar toda a suíte de testes automatizados (57 testes)
+# Executar toda a suíte de testes automatizados (102 testes)
 PYTHONPATH=src pytest -v
 ```
 

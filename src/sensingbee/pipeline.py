@@ -19,6 +19,7 @@ from sensingbee.evaluation import (
 )
 from sensingbee.geo import build_metric_grid
 from sensingbee.kde import (
+    apply_temporal_interactions,
     check_geo_degrees_of_freedom,
     compute_cell_count_features,
     compute_kde_feature_matrix,
@@ -46,11 +47,26 @@ from sensingbee.schemas import (
 from sensingbee.uncertainty import AreaOfApplicability, SplitConformalCalibrator
 
 
-def _build_experiment_id(spec: ExperimentSpec, timestamp_used: str) -> str:
-    """Create a deterministic experiment identifier from spec and timestamp."""
-    payload = f"{spec.model_dump_json()}|{timestamp_used}"
+def _build_experiment_id(
+    spec: ExperimentSpec,
+    timestamp_used: str,
+    content_sig: str = "",
+) -> str:
+    """Create a deterministic experiment identifier from spec, timestamp, and data digest."""
+    payload = f"{spec.model_dump_json()}|{timestamp_used}|{content_sig}"
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
     return f"exp-{digest}"
+
+
+def _sanitize_json_value(obj: Any) -> Any:
+    """Recursively replace non-finite floats (NaN/Inf) with None for strict JSON compliance."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_value(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_json_value(v) for v in obj]
+    return obj
 
 
 def _build_aux_mapping(aux_df: Any) -> AuxDataMapping | None:
@@ -65,25 +81,6 @@ def _build_aux_mapping(aux_df: Any) -> AuxDataMapping | None:
         if len(vals) > 0:
             mapping[str(var_name)] = (coords, vals, s_names)
     return mapping if mapping else None
-
-
-def _apply_temporal_interactions(
-    df: pd.DataFrame | None,
-    timestamp_used: str,
-) -> pd.DataFrame | None:
-    """Multiply static geographic columns by cyclical hour/day-of-week encodings."""
-    if df is None or df.shape[1] == 0:
-        return df
-    ts = pd.Timestamp(timestamp_used)
-    sin_h = math.sin(2.0 * math.pi * (ts.hour / 24.0))
-    cos_h = math.cos(2.0 * math.pi * (ts.hour / 24.0))
-    sin_d = math.sin(2.0 * math.pi * (ts.dayofweek / 7.0))
-    out = df.copy()
-    for col in list(df.columns):
-        out[f"{col}_x_sin_hour"] = df[col].to_numpy(dtype=float) * sin_h
-        out[f"{col}_x_cos_hour"] = df[col].to_numpy(dtype=float) * cos_h
-        out[f"{col}_x_sin_dow"] = df[col].to_numpy(dtype=float) * sin_d
-    return out
 
 
 def run_experiment(
@@ -182,8 +179,8 @@ def run_experiment(
         )
         geo_warnings.extend(cell_warns)
         if spec.include_temporal_interactions:
-            X_static_sensors = _apply_temporal_interactions(X_static_sensors, timestamp_used)
-            X_static_grid = _apply_temporal_interactions(X_static_grid, timestamp_used)
+            X_static_sensors = apply_temporal_interactions(X_static_sensors, timestamp_used)
+            X_static_grid = apply_temporal_interactions(X_static_grid, timestamp_used)
     elif effective_geo_mode == "kde" and poi_catalog is not None:
         active_kde_catalog = poi_catalog
     elif effective_geo_mode == "fake_map_control" and poi_catalog is not None:
@@ -197,10 +194,12 @@ def run_experiment(
     # 1. Primary CV evaluation for all models
     metrics_list: list[ModelMetrics] = []
     oof_preds_by_model: dict[ModelName, np.ndarray] = {}
+    oof_nearest_by_model: dict[ModelName, np.ndarray] = {}
     fold_bws_by_model: dict[ModelName, list[float]] = {}
 
     for model_name in spec.models:
         fold_bws: list[float] = []
+        oof_nn: list[float] = []
         m_metrics, oof_preds, _, _ = evaluate_model_cv(
             model_name=model_name,
             coords_metric=coords_metric,
@@ -219,15 +218,20 @@ def run_experiment(
             kde_kernel=spec.kde_kernel,
             tune_bandwidth_nested=spec.tune_bandwidth_nested,
             fold_bandwidths_out=fold_bws,
+            oof_nearest_m_out=oof_nn,
+            include_temporal_interactions=spec.include_temporal_interactions,
+            timestamp_used=timestamp_used,
         )
         metrics_list.append(m_metrics)
         oof_preds_by_model[model_name] = oof_preds
+        oof_nearest_by_model[model_name] = np.asarray(oof_nn, dtype=float)
         fold_bws_by_model[model_name] = fold_bws
 
     # Select best model by lowest primary CV RMSE
     best_metrics = min(metrics_list, key=lambda m: m.rmse)
     best_model_name: ModelName = best_metrics.model
     best_oof_preds = oof_preds_by_model[best_model_name]
+    best_oof_nearest_m = oof_nearest_by_model.get(best_model_name)
 
     # 2. Automatic leakage ablation comparison (RQ3)
     comparison_strategy: CVStrategy = (
@@ -252,6 +256,8 @@ def run_experiment(
             kde_bandwidths_m=spec.kde_bandwidths_m if active_kde_catalog is not None else None,
             kde_kernel=spec.kde_kernel,
             tune_bandwidth_nested=spec.tune_bandwidth_nested,
+            include_temporal_interactions=spec.include_temporal_interactions,
+            timestamp_used=timestamp_used,
         )
         leakage_comparison.append(comp_metrics)
 
@@ -283,6 +289,8 @@ def run_experiment(
                 strategy=inner_strat,
                 n_splits=spec.n_splits,
                 random_state=spec.random_state,
+                include_temporal_interactions=spec.include_temporal_interactions,
+                timestamp_used=timestamp_used,
             )
         else:
             selected_bandwidth_m = float(
@@ -314,8 +322,8 @@ def run_experiment(
         }
 
         if spec.include_temporal_interactions:
-            kde_sensors_df = _apply_temporal_interactions(kde_sensors_df, timestamp_used)
-            kde_grid_df = _apply_temporal_interactions(kde_grid_df, timestamp_used)
+            kde_sensors_df = apply_temporal_interactions(kde_sensors_df, timestamp_used)
+            kde_grid_df = apply_temporal_interactions(kde_grid_df, timestamp_used)
 
         X_final_sensors = kde_sensors_df
         X_final_grid = kde_grid_df[kde_sensors_df.columns] if kde_sensors_df is not None else None
@@ -337,11 +345,14 @@ def run_experiment(
         ml_candidates = [
             m for m in metrics_list if m.model in ("rfsi", "regression_kriging", "hist_gb")
         ]
-        ablation_model: ModelName = (
-            min(ml_candidates, key=lambda m: m.rmse).model
-            if ml_candidates
-            else best_model_name
-        )
+        if ml_candidates:
+            ablation_model: ModelName = min(ml_candidates, key=lambda m: m.rmse).model
+        else:
+            ablation_model = "rfsi"
+            geo_warnings.append(
+                f"Selected model(s) {spec.models} are pure-spatial estimators that ignore "
+                "geographic covariates; geographic ablation was evaluated using 'rfsi'."
+            )
         geo_ablation = evaluate_geo_ablation(
             model_name=ablation_model,
             coords_metric=coords_metric,
@@ -366,18 +377,26 @@ def run_experiment(
             random_state=spec.random_state,
         )
 
-    # 6. Conformal uncertainty intervals scaled by nearest-sensor metric distance
+    # 6. Conformal uncertainty intervals scaled by consistent fold-wise nearest-sensor distance
     sensor_tree = cKDTree(coords_metric)
     train_nn_dists, _ = sensor_tree.query(coords_metric, k=2)
     train_nearest_m = np.asarray(train_nn_dists[:, 1], dtype=float)
     grid_nn_dists, _ = sensor_tree.query(grid_coords_metric, k=1)
     grid_nearest_m = np.asarray(grid_nn_dists, dtype=float)
 
+    cal_scale_proxy = (
+        best_oof_nearest_m
+        if best_oof_nearest_m is not None
+        and len(best_oof_nearest_m) == len(y)
+        and np.all(np.isfinite(best_oof_nearest_m))
+        else train_nearest_m
+    )
+
     calibrator = SplitConformalCalibrator(
         confidence_level=spec.confidence_level,
         local_scaling=True,
     )
-    calibrator.fit(y, best_oof_preds, scale_proxy=train_nearest_m)
+    calibrator.fit(y, best_oof_preds, scale_proxy=cal_scale_proxy)
     grid_lower, grid_upper, _ = calibrator.predict_intervals(
         grid_preds, scale_proxy=grid_nearest_m
     )
@@ -439,13 +458,13 @@ def run_experiment(
             )
         )
 
-    # 9. Optional sparsity stress test (RQ2)
+    # 9. Optional sparsity stress test (RQ2) — strictly re-tune KDE bandwidth per fraction
     sparsity_curve: list[SparsityPoint] = []
     if spec.run_sparsity_stress_test:
         sparsity_curve = run_sparsity_stress_test(
             models=spec.models,
             coords_metric=coords_metric,
-            X_urban=X_final_sensors,
+            X_urban=X_static_sensors,
             y=y,
             sensor_names=sensor_names,
             sparsity_fractions=spec.sparsity_fractions,
@@ -455,6 +474,13 @@ def run_experiment(
             model_kwargs=model_kwargs,
             confidence_level=spec.confidence_level,
             random_state=spec.random_state,
+            kde_poi_catalog=active_kde_catalog,
+            kde_categories=categories if active_kde_catalog is not None else None,
+            kde_bandwidths_m=spec.kde_bandwidths_m if active_kde_catalog is not None else None,
+            kde_kernel=spec.kde_kernel,
+            tune_bandwidth_nested=spec.tune_bandwidth_nested,
+            include_temporal_interactions=spec.include_temporal_interactions,
+            timestamp_used=timestamp_used,
         )
 
     # 10. Sensor placement recommendations
@@ -540,8 +566,9 @@ def run_experiment(
             f"{top_rec.uncertainty_width:.2f}."
         )
 
-    city_geojson = json.loads(dataset.city.to_json())
-    experiment_id = _build_experiment_id(spec, timestamp_used)
+    city_geojson = _sanitize_json_value(json.loads(dataset.city.to_json()))
+    content_sig = f"{len(target_df)}|{float(np.sum(y)):.4f}|{float(np.sum(coords_metric)):.2f}"
+    experiment_id = _build_experiment_id(spec, timestamp_used, content_sig=content_sig)
 
     return ExperimentResult(
         experiment_id=experiment_id,

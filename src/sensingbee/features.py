@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 from sklearn.base import BaseEstimator, TransformerMixin
+
+
+def _sanitize_var_prefix(var_name: str) -> str:
+    """Normalize an auxiliary variable name into a clean snake_case identifier."""
+    cleaned = var_name.strip().lower().replace(".", "")
+    cleaned = re.sub(r"[^a-z0-9]+", "_", cleaned).strip("_")
+    return cleaned or "aux"
 
 
 def _query_k_neighbors_vectorized(
@@ -17,7 +26,7 @@ def _query_k_neighbors_vectorized(
     exclude_self: bool,
     self_tol: float = 1e-9,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Vectorized kNN query via ``cKDTree`` with guaranteed self-exclusion.
+    """Vectorized kNN query via ``cKDTree`` with guaranteed self-exclusion and finite outputs.
 
     Parameters
     ----------
@@ -40,18 +49,28 @@ def _query_k_neighbors_vectorized(
     Returns
     -------
     tuple[np.ndarray, np.ndarray]
-        ``(dists, vals)`` each of shape ``(n_query, k_target)``.
+        ``(dists, vals)`` each of shape ``(n_query, k_target)`` with guaranteed
+        finite values (never ``np.inf`` or ``NaN``).
     """
     n_ref = len(ref_values)
     n_query = len(query_coords)
     if n_ref == 0:
         raise ValueError("Reference coordinate array must be non-empty.")
 
-    if exclude_self and n_ref == 1:
-        # Degenerate single-sensor edge case: cannot drop the only point
-        dists = np.full((n_query, k_target), np.inf, dtype=float)
-        vals = np.full((n_query, k_target), float(ref_values[0]), dtype=float)
-        return dists, vals
+    fallback_val = float(np.mean(ref_values))
+
+    if n_ref == 1:
+        # Compute finite Euclidean distance to the single reference point;
+        # for colocated self queries, return finite distance 0.0 (never np.inf)
+        d_single = np.hypot(
+            query_coords[:, 0] - ref_coords[0, 0],
+            query_coords[:, 1] - ref_coords[0, 1],
+        )
+        if exclude_self:
+            d_single = np.where(d_single <= self_tol, 0.0, d_single)
+        dists = np.repeat(d_single[:, None], k_target, axis=1)
+        vals = np.full((n_query, k_target), fallback_val, dtype=float)
+        return dists.astype(float), vals.astype(float)
 
     k_query = min(k_target + (1 if exclude_self else 0), n_ref)
     raw_dists, raw_idxs = tree.query(query_coords, k=k_query)
@@ -65,25 +84,55 @@ def _query_k_neighbors_vectorized(
         )
         if exact_same_array:
             row_ids = np.arange(n_query)[:, None]
+            # Strictly exclude own row index (and any coincident point at distance <= self_tol
+            # only if we want exact non-self; excluding exact row_id preserves genuine colocated
+            # distinct sensors while guaranteeing zero self-leakage)
             is_self = raw_idxs == row_ids
-            # Fallback if duplicate coords caused self index not to appear in first k_query
-            missing_self = ~np.any(is_self, axis=1)
-            if np.any(missing_self):
-                is_self[missing_self, 0] = raw_dists[missing_self, 0] <= self_tol
         else:
             is_self = raw_dists <= self_tol
 
         k_keep = min(k_target, max(1, k_query - 1))
-        # Push self-match to +inf and select the k_keep nearest non-self neighbors
         masked_dists = np.where(is_self, np.inf, raw_dists)
         order = np.argsort(masked_dists, axis=1)[:, :k_keep]
-        dists = np.take_along_axis(raw_dists, order, axis=1)
+        sel_masked = np.take_along_axis(masked_dists, order, axis=1)
+        dists = np.take_along_axis(raw_dists, order, axis=1).astype(float)
         idxs = np.take_along_axis(raw_idxs, order, axis=1)
-    else:
-        dists = raw_dists[:, : min(k_target, k_query)]
-        idxs = raw_idxs[:, : min(k_target, k_query)]
+        vals = ref_values[idxs].astype(float)
 
-    vals = ref_values[idxs]
+        # Fallback for rows where >= k_query points coincided so masked selection hit inf
+        bad_rows = np.flatnonzero(~np.all(np.isfinite(sel_masked), axis=1))
+        if bad_rows.size > 0:
+            all_ref_idx = np.arange(n_ref)
+            for r in bad_rows:
+                d_all = np.hypot(
+                    ref_coords[:, 0] - query_coords[r, 0],
+                    ref_coords[:, 1] - query_coords[r, 1],
+                )
+                if exact_same_array:
+                    valid_mask = all_ref_idx != r
+                else:
+                    valid_mask = d_all > self_tol
+
+                valid_indices = all_ref_idx[valid_mask]
+                if valid_indices.size == 0:
+                    dists[r, :] = 0.0
+                    vals[r, :] = fallback_val
+                else:
+                    d_valid = d_all[valid_indices]
+                    v_valid = ref_values[valid_indices]
+                    sort_ord = np.argsort(d_valid)
+                    take = min(k_keep, valid_indices.size)
+                    chosen_d = d_valid[sort_ord[:take]]
+                    chosen_v = v_valid[sort_ord[:take]]
+                    dists[r, :take] = chosen_d
+                    vals[r, :take] = chosen_v
+                    if take < k_keep:
+                        dists[r, take:] = chosen_d[-1]
+                        vals[r, take:] = chosen_v[-1]
+    else:
+        dists = raw_dists[:, : min(k_target, k_query)].astype(float)
+        idxs = raw_idxs[:, : min(k_target, k_query)]
+        vals = ref_values[idxs].astype(float)
 
     # Pad columns if n_available < k_target so output dimensionality stays fixed
     k_got = dists.shape[1]
@@ -158,10 +207,12 @@ class SpatialNeighborTransformer(BaseEstimator, TransformerMixin):
             self.train_y_ = None
 
         self.aux_vars_: list[str] = []
+        self.aux_safe_names_: dict[str, str] = {}
         self.aux_coords_: dict[str, np.ndarray] = {}
         self.aux_values_: dict[str, np.ndarray] = {}
         self.aux_trees_: dict[str, cKDTree] = {}
 
+        used_prefixes: set[str] = set()
         if aux_coords_by_var and aux_values_by_var:
             for var_name in sorted(aux_coords_by_var.keys()):
                 if var_name not in aux_values_by_var:
@@ -172,7 +223,17 @@ class SpatialNeighborTransformer(BaseEstimator, TransformerMixin):
                     continue
                 if len(a_vals) != len(a_coords):
                     continue
+
+                base_prefix = _sanitize_var_prefix(var_name)
+                safe_prefix = base_prefix
+                suffix = 2
+                while safe_prefix in used_prefixes:
+                    safe_prefix = f"{base_prefix}_{suffix}"
+                    suffix += 1
+                used_prefixes.add(safe_prefix)
+
                 self.aux_vars_.append(var_name)
+                self.aux_safe_names_[var_name] = safe_prefix
                 self.aux_coords_[var_name] = a_coords.copy()
                 self.aux_values_[var_name] = a_vals.copy()
                 self.aux_trees_[var_name] = cKDTree(self.aux_coords_[var_name])
@@ -197,9 +258,7 @@ class SpatialNeighborTransformer(BaseEstimator, TransformerMixin):
                     names.append(f"nn_val_{i}")
                     names.append(f"nn_dist_{i}")
         for var_name in self.aux_vars_:
-            safe_var = (
-                var_name.strip().lower().replace(" ", "_").replace(".", "").replace("/", "_")
-            )
+            safe_var = self.aux_safe_names_[var_name]
             names.append(f"aux_{safe_var}_idw")
             names.append(f"aux_{safe_var}_nearest_m")
         return names
@@ -211,18 +270,23 @@ class SpatialNeighborTransformer(BaseEstimator, TransformerMixin):
         return list(self.feature_names_out_)
 
     def _compute_idw(self, dists: np.ndarray, vals: np.ndarray) -> np.ndarray:
-        """Vectorized IDW computation handling zero-distance exact matches safely."""
+        """Vectorized IDW computation averaging all coincident zero-distance matches."""
         zero_mask = dists <= 1e-12
         has_zero = np.any(zero_mask, axis=1)
 
         inv_d = 1.0 / np.power(np.maximum(dists, self.eps), self.idw_power)
         weight_sum = np.sum(inv_d, axis=1, keepdims=True)
-        weights = np.where(weight_sum > 0.0, inv_d / np.maximum(weight_sum, 1e-15), 1.0 / dists.shape[1])
+        weights = np.where(
+            weight_sum > 0.0,
+            inv_d / np.maximum(weight_sum, 1e-15),
+            1.0 / dists.shape[1],
+        )
         idw = np.sum(weights * vals, axis=1)
 
         if np.any(has_zero):
-            first_zero_idx = np.argmax(zero_mask[has_zero], axis=1)
-            idw[has_zero] = vals[has_zero, first_zero_idx]
+            z_sub = zero_mask[has_zero]
+            v_sub = vals[has_zero]
+            idw[has_zero] = np.sum(v_sub * z_sub, axis=1) / np.sum(z_sub, axis=1)
         return idw
 
     def transform(
@@ -272,9 +336,7 @@ class SpatialNeighborTransformer(BaseEstimator, TransformerMixin):
                     data[f"nn_dist_{i + 1}"] = dists[:, i]
 
         for var_name in self.aux_vars_:
-            safe_var = (
-                var_name.strip().lower().replace(" ", "_").replace(".", "").replace("/", "_")
-            )
+            safe_var = self.aux_safe_names_[var_name]
             a_dists, a_vals = _query_k_neighbors_vectorized(
                 tree=self.aux_trees_[var_name],
                 ref_coords=self.aux_coords_[var_name],

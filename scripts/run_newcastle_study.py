@@ -42,12 +42,29 @@ def _format_markdown_table(df: pd.DataFrame) -> str:
     return "\n".join(lines)
 
 
+def _escape_latex(text: str) -> str:
+    """Escape special LaTeX characters safely."""
+    for ch, rep in [
+        ("\\", "\\textbackslash{}"),
+        ("&", "\\&"),
+        ("%", "\\%"),
+        ("$", "\\$"),
+        ("#", "\\#"),
+        ("_", "\\_"),
+        ("{", "\\{"),
+        ("}", "\\}"),
+        ("^", "\\textasciicircum{}"),
+    ]:
+        text = text.replace(ch, rep)
+    return text
+
+
 def _format_latex_table(df: pd.DataFrame, caption: str, label: str) -> str:
     if df.empty:
         return ""
     cols = list(df.columns)
     col_spec = "l" * min(3, len(cols)) + "r" * max(0, len(cols) - 3)
-    escaped_cols = [c.replace("_", "\\_") for c in cols]
+    escaped_cols = [_escape_latex(str(c)) for c in cols]
     lines = [
         "\\begin{table}[ht]",
         "\\centering",
@@ -66,7 +83,7 @@ def _format_latex_table(df: pd.DataFrame, caption: str, label: str) -> str:
             elif isinstance(v, float):
                 cells.append(f"{v:.3f}")
             else:
-                cells.append(str(v).replace("_", "\\_"))
+                cells.append(_escape_latex(str(v)))
         lines.append(" & ".join(cells) + " \\\\")
     lines.extend(["\\hline", "\\end{tabular}", "\\end{table}"])
     return "\n".join(lines)
@@ -147,19 +164,26 @@ def run_study(
         comp_by_model = {m.model: m for m in res.leakage_comparison}
         for m in res.metrics:
             comp = comp_by_model.get(m.model)
+            # Always orient spatial_rmse vs random_kfold ablation_rmse regardless of primary CV
+            if m.cv_strategy == "random_kfold" and comp is not None:
+                spatial_m, random_m = comp, m
+            else:
+                spatial_m, random_m = m, comp
             rq3_rows.append(
                 {
                     "variable": var,
                     "model": m.model,
-                    "spatial_cv": m.cv_strategy,
-                    "spatial_rmse": m.rmse,
-                    "spatial_r2": m.r2,
-                    "spatial_picp": m.picp,
-                    "ablation_cv": comp.cv_strategy if comp else None,
-                    "ablation_rmse": comp.rmse if comp else None,
-                    "ablation_r2": comp.r2 if comp else None,
+                    "spatial_cv": spatial_m.cv_strategy,
+                    "spatial_rmse": spatial_m.rmse,
+                    "spatial_r2": spatial_m.r2,
+                    "spatial_picp": spatial_m.picp,
+                    "ablation_cv": random_m.cv_strategy if random_m else None,
+                    "ablation_rmse": random_m.rmse if random_m else None,
+                    "ablation_r2": random_m.r2 if random_m else None,
                     "optimism_gap_rmse": (
-                        round(m.rmse - comp.rmse, 4) if comp is not None else None
+                        round(spatial_m.rmse - random_m.rmse, 4)
+                        if random_m is not None
+                        else None
                     ),
                 }
             )
@@ -175,18 +199,7 @@ def run_study(
     rq2_df.to_csv(out_dir / "rq2_sparsity_curve.csv", index=False)
     rq3_df.to_csv(out_dir / "rq3_leakage_ablation.csv", index=False)
 
-    md_sections = [
-        "# Newcastle Urban Observatory Benchmark Study",
-        "",
-        f"- CV strategy: `{cv_strategy}`",
-        f"- KDE kernel: `{kde_kernel}` | Fake map method: `{fake_map_method}` ({n_fake_replicates} replicates)",
-        f"- Random seed: `{seed}`",
-        "",
-        "## RQ1 — Geographic Representation & Spatial Placebo Ablation",
-        "",
-        _format_markdown_table(rq1_df),
-        "",
-        "```latex",
+    rq1_latex = (
         _format_latex_table(
             rq1_df[
                 [
@@ -202,18 +215,11 @@ def run_study(
             ],
             caption="RQ1: Geographic feature ablation vs. Spatial Placebo (Fake Map Control).",
             label="tab:rq1_geo_ablation",
-        ),
-        "```",
-        "",
-        "## RQ2 — Sensor Network Sparsity Stress Test",
-        "",
-        _format_markdown_table(rq2_df),
-        "",
-        "## RQ3 — Spatial CV vs. Random K-Fold Leakage Ablation",
-        "",
-        _format_markdown_table(rq3_df),
-        "",
-        "```latex",
+        )
+        if not rq1_df.empty
+        else "% No RQ1 rows."
+    )
+    rq3_latex = (
         _format_latex_table(
             rq3_df[
                 [
@@ -228,7 +234,36 @@ def run_study(
             ],
             caption="RQ3: Spatial CV vs. Random K-Fold leakage optimism gap.",
             label="tab:rq3_leakage",
-        ),
+        )
+        if not rq3_df.empty
+        else "% No RQ3 rows."
+    )
+
+    md_sections = [
+        "# Newcastle Urban Observatory Benchmark Study",
+        "",
+        f"- CV strategy: `{cv_strategy}`",
+        f"- KDE kernel: `{kde_kernel}` | Fake map method: `{fake_map_method}` ({n_fake_replicates} replicates)",
+        f"- Random seed: `{seed}`",
+        "",
+        "## RQ1 — Geographic Representation & Spatial Placebo Ablation",
+        "",
+        _format_markdown_table(rq1_df),
+        "",
+        "```latex",
+        rq1_latex,
+        "```",
+        "",
+        "## RQ2 — Sensor Network Sparsity Stress Test",
+        "",
+        _format_markdown_table(rq2_df),
+        "",
+        "## RQ3 — Spatial CV vs. Random K-Fold Leakage Ablation",
+        "",
+        _format_markdown_table(rq3_df),
+        "",
+        "```latex",
+        rq3_latex,
         "```",
         "",
     ]

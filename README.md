@@ -142,7 +142,7 @@ O notebook [`notebooks/01_newcastle_uo_osm_ingestion.ipynb`](notebooks/01_newcas
 ## Experimentos Reprodutíveis & Testes
 
 ```bash
-# Rodar toda a suíte de testes (57 testes: anti-leakage por perturbação, KDE pts/km², placebo, CRS, API, UI e site estático)
+# Rodar toda a suíte de testes (102 testes, 90% de cobertura: anti-leakage, KDE pts/km², placebo, CRS, API, UI e site estático)
 PYTHONPATH=src pytest -v
 
 # Executar o estudo reproduzível completo de Newcastle (RQ1 Ablação Geográfica, RQ2 Escassez, RQ3 Vazamento)
@@ -183,7 +183,7 @@ sensingbee/
 │   ├── pipeline.py                    # Orquestração de experimentos reproduzíveis
 │   ├── api/                           # Backend FastAPI + exportação GeoJSON
 │   └── ui/static/                     # Dashboard web map-first (100% offline / modo híbrido)
-└── tests/                             # 57 testes científicos e E2E (pytest)
+└── tests/                             # 102 testes unitários, científicos e E2E (pytest, 90% cobertura)
 ```
 
 ---

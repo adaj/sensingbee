@@ -14,8 +14,10 @@ Key methodological safeguards:
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 from pathlib import Path
+import threading
 from typing import Any, Sequence
 
 import geopandas as gpd
@@ -27,6 +29,37 @@ from shapely.geometry import box
 
 from sensingbee.geo import ensure_metric_crs
 from sensingbee.schemas import CVStrategy, FakeMapMethod, KDEKernel, ModelName
+
+logger = logging.getLogger(__name__)
+_OSM_SETTINGS_LOCK = threading.Lock()
+
+
+def apply_temporal_interactions(
+    df: pd.DataFrame | None,
+    timestamp_used: str | None,
+) -> pd.DataFrame | None:
+    """Multiply static geographic columns by cyclical hour & day-of-week encodings."""
+    if df is None or df.shape[1] == 0:
+        return df
+    if not timestamp_used:
+        raise ValueError(
+            "timestamp_used must be a valid timestamp string when include_temporal_interactions=True."
+        )
+    ts = pd.Timestamp(timestamp_used)
+    if pd.isna(ts):
+        raise ValueError(f"Invalid timestamp_used for temporal interactions: {timestamp_used!r}")
+    sin_h = math.sin(2.0 * math.pi * (ts.hour / 24.0))
+    cos_h = math.cos(2.0 * math.pi * (ts.hour / 24.0))
+    sin_d = math.sin(2.0 * math.pi * (ts.dayofweek / 7.0))
+    cos_d = math.cos(2.0 * math.pi * (ts.dayofweek / 7.0))
+    out = df.copy()
+    for col in list(df.columns):
+        vals = df[col].to_numpy(dtype=float)
+        out[f"{col}_x_sin_hour"] = vals * sin_h
+        out[f"{col}_x_cos_hour"] = vals * cos_h
+        out[f"{col}_x_sin_dow"] = vals * sin_d
+        out[f"{col}_x_cos_dow"] = vals * cos_d
+    return out
 
 
 MECHANISM_CATEGORIES: dict[str, list[str]] = {
@@ -341,46 +374,48 @@ def _try_load_osm_poi_catalog(
         if missing_cats:
             import osmnx as ox  # type: ignore[import-untyped]
 
-            prev_settings = getattr(ox.settings, "overpass_settings", None)
-            if osm_date:
-                ox.settings.overpass_settings = (
-                    f'[out:json][timeout:60][date:"{osm_date}T00:00:00Z"]'
-                )
-            try:
-                for cat in missing_cats:
-                    tags = _OSM_TAG_MAP.get(cat)
-                    if not tags:
-                        return None
-                    feats = ox.features_from_polygon(buf_wgs84, tags=tags)
-                    if len(feats) == 0:
-                        gdf = gpd.GeoDataFrame(
-                            {"category": pd.Series(dtype=str), "x": pd.Series(dtype=float), "y": pd.Series(dtype=float)},
-                            geometry=gpd.GeoSeries([], crs=crs_metric),
-                            crs=crs_metric,
-                        )
-                    else:
-                        feats_m = feats.to_crs(crs_metric)
-                        cent = feats_m.geometry.centroid
-                        gdf = gpd.GeoDataFrame(
-                            {
-                                "category": [cat] * len(cent),
-                                "x": cent.x.to_numpy(dtype=float),
-                                "y": cent.y.to_numpy(dtype=float),
-                            },
-                            geometry=cent.to_numpy(),
-                            crs=crs_metric,
-                        )
-                    result[cat] = gdf
-                    if cache_dir is not None:
-                        cdir = Path(cache_dir)
-                        cdir.mkdir(parents=True, exist_ok=True)
-                        gdf.to_parquet(cdir / f"poi_{cache_key}_{cat}.parquet")
-            finally:
-                if osm_date and prev_settings is not None:
-                    ox.settings.overpass_settings = prev_settings
+            with _OSM_SETTINGS_LOCK:
+                prev_settings = getattr(ox.settings, "overpass_settings", None)
+                if osm_date:
+                    ox.settings.overpass_settings = (
+                        f'[out:json][timeout:60][date:"{osm_date}T00:00:00Z"]'
+                    )
+                try:
+                    for cat in missing_cats:
+                        tags = _OSM_TAG_MAP.get(cat)
+                        if not tags:
+                            return None
+                        feats = ox.features_from_polygon(buf_wgs84, tags=tags)
+                        if len(feats) == 0:
+                            gdf = gpd.GeoDataFrame(
+                                {"category": pd.Series(dtype=str), "x": pd.Series(dtype=float), "y": pd.Series(dtype=float)},
+                                geometry=gpd.GeoSeries([], crs=crs_metric),
+                                crs=crs_metric,
+                            )
+                        else:
+                            feats_m = feats.to_crs(crs_metric)
+                            cent = feats_m.geometry.centroid
+                            gdf = gpd.GeoDataFrame(
+                                {
+                                    "category": [cat] * len(cent),
+                                    "x": cent.x.to_numpy(dtype=float),
+                                    "y": cent.y.to_numpy(dtype=float),
+                                },
+                                geometry=cent.to_numpy(),
+                                crs=crs_metric,
+                            )
+                        result[cat] = gdf
+                        if cache_dir is not None:
+                            cdir = Path(cache_dir)
+                            cdir.mkdir(parents=True, exist_ok=True)
+                            gdf.to_parquet(cdir / f"poi_{cache_key}_{cat}.parquet")
+                finally:
+                    if osm_date and prev_settings is not None:
+                        ox.settings.overpass_settings = prev_settings
 
         return result
-    except Exception:
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        logger.warning("OSM POI download/cache fallback triggered: %s", exc)
         return None
 
 
@@ -441,8 +476,8 @@ def compute_kde_intensity_km2(
     Doubling POI points at identical coordinates doubles the output intensity linearly.
     """
     h = float(bandwidth_m)
-    if h <= 0.0:
-        raise ValueError(f"bandwidth_m must be positive, got {bandwidth_m}.")
+    if not math.isfinite(h) or h <= 0.0:
+        raise ValueError(f"bandwidth_m must be finite and positive, got {bandwidth_m}.")
     if kernel not in ("gaussian", "quartic"):
         raise ValueError(f"kernel must be 'gaussian' or 'quartic', got {kernel!r}.")
 
@@ -452,10 +487,16 @@ def compute_kde_intensity_km2(
     n_q = len(q)
     if n_q == 0:
         return np.empty(0, dtype=float)
+    if not np.all(np.isfinite(q)):
+        raise ValueError("query_coords_metric contains non-finite (NaN/Inf) coordinates.")
 
     p = np.asarray(poi_coords_metric, dtype=float)
     if p.size == 0 or p.ndim != 2 or p.shape[1] != 2:
         return np.zeros(n_q, dtype=float)
+    if not np.all(np.isfinite(p)):
+        p = p[np.all(np.isfinite(p), axis=1)]
+        if len(p) == 0:
+            return np.zeros(n_q, dtype=float)
 
     max_radius = float(cutoff_sigma) * h if kernel == "gaussian" else h
     p_tree = cKDTree(p)
@@ -513,7 +554,7 @@ def compute_kde_feature_matrix(
             kernel=kernel,
             cutoff_sigma=cutoff_sigma,
         )
-    return pd.DataFrame(cols)
+    return pd.DataFrame(cols, index=range(len(q)))
 
 
 def compute_cell_count_features(
@@ -528,11 +569,15 @@ def compute_cell_count_features(
     Emits a diagnostic warning if any sensor falls on or outside cell polygon
     boundaries and assigns unmatched border sensors cleanly via ``sjoin_nearest``.
     """
+    n_sensors = len(sensor_gdf_metric)
+    n_grid = len(grid_gdf_metric)
+    if len(categories) == 0:
+        return pd.DataFrame(index=range(n_sensors)), pd.DataFrame(index=range(n_grid)), []
+
     half = 0.5 * float(resolution_m)
     crs_m = grid_gdf_metric.crs
     gx = grid_gdf_metric["x"].to_numpy(dtype=float) if "x" in grid_gdf_metric.columns else grid_gdf_metric.geometry.x.to_numpy(dtype=float)
     gy = grid_gdf_metric["y"].to_numpy(dtype=float) if "y" in grid_gdf_metric.columns else grid_gdf_metric.geometry.y.to_numpy(dtype=float)
-    n_grid = len(grid_gdf_metric)
 
     cell_polys = [box(float(x - half), float(y - half), float(x + half), float(y + half)) for x, y in zip(gx, gy)]
     cells_gdf = gpd.GeoDataFrame(
@@ -547,21 +592,26 @@ def compute_cell_count_features(
         arr = np.zeros(n_grid, dtype=float)
         if gdf is not None and len(gdf) > 0:
             pois_work = gdf[["geometry"]].copy()
-            if pois_work.crs != crs_m:
+            if pois_work.crs is None:
+                pois_work = pois_work.set_crs(crs_m)
+            elif pois_work.crs != crs_m:
                 pois_work = pois_work.to_crs(crs_m)
             pois_work["_poi_id"] = np.arange(len(pois_work), dtype=int)
-            joined = gpd.sjoin(pois_work, cells_gdf, how="inner", predicate="within")
+            # Use intersects + deterministic deduplication so POIs on shared cell edges aren't dropped
+            joined = gpd.sjoin(pois_work, cells_gdf, how="inner", predicate="intersects")
             if len(joined) > 0:
                 joined = joined.drop_duplicates(subset=["_poi_id"], keep="first")
                 vc = joined["_cell_pos"].value_counts()
                 arr[vc.index.to_numpy(dtype=int)] = vc.to_numpy(dtype=float)
         grid_counts[f"count_{cat}"] = arr
 
-    grid_df = pd.DataFrame(grid_counts)
+    grid_df = pd.DataFrame(grid_counts, index=range(n_grid))
 
     # Spatial join sensors -> cells via polygon containment
     sensors_work = sensor_gdf_metric[["geometry"]].copy()
-    if sensors_work.crs != crs_m:
+    if sensors_work.crs is None:
+        sensors_work = sensors_work.set_crs(crs_m)
+    elif sensors_work.crs != crs_m:
         sensors_work = sensors_work.to_crs(crs_m)
     sensors_work = sensors_work.reset_index(drop=True)
     sensors_work["_sensor_pos"] = np.arange(len(sensors_work), dtype=int)
@@ -577,7 +627,8 @@ def compute_cell_count_features(
         joined_s = joined_s.drop_duplicates(subset=["_sensor_pos"], keep="first")
 
     joined_s = joined_s.sort_values("_sensor_pos").reset_index(drop=True)
-    assert joined_s["_sensor_pos"].is_unique, "Sensor index uniqueness violated in cell-count sjoin."
+    if not joined_s["_sensor_pos"].is_unique:
+        raise RuntimeError("Sensor index uniqueness violated in cell-count sjoin.")
 
     unmatched_mask = joined_s["_cell_pos"].isna()
     if bool(unmatched_mask.any()):
@@ -646,6 +697,22 @@ def generate_fake_poi_catalog(
     cx = 0.5 * (minx + maxx)
     cy = 0.5 * (miny + maxy)
 
+    # For toroidal_shift, wrap over the FULL buffered POI extent (union of study bounds & catalog)
+    # so exterior buffer POIs are preserved and interior density is NOT artificially inflated!
+    wrap_minx, wrap_miny, wrap_maxx, wrap_maxy = minx, miny, maxx, maxy
+    for gdf in poi_catalog.values():
+        if len(gdf) == 0:
+            continue
+        gx = gdf["x"].to_numpy(dtype=float) if "x" in gdf.columns else gdf.geometry.x.to_numpy(dtype=float)
+        gy = gdf["y"].to_numpy(dtype=float) if "y" in gdf.columns else gdf.geometry.y.to_numpy(dtype=float)
+        if gx.size > 0:
+            wrap_minx = min(wrap_minx, float(np.min(gx)))
+            wrap_maxx = max(wrap_maxx, float(np.max(gx)))
+            wrap_miny = min(wrap_miny, float(np.min(gy)))
+            wrap_maxy = max(wrap_maxy, float(np.max(gy)))
+    wrap_span_x = max(wrap_maxx - wrap_minx, 1000.0)
+    wrap_span_y = max(wrap_maxy - wrap_miny, 1000.0)
+
     rng = np.random.default_rng(int(seed))
     fake_catalog: dict[str, gpd.GeoDataFrame] = {}
 
@@ -659,8 +726,8 @@ def generate_fake_poi_catalog(
         shift_x = sign_x * float(rng.uniform(0.12, 0.22)) * span_x
         shift_y = sign_y * float(rng.uniform(0.12, 0.22)) * span_y
     else:
-        shift_x = float(rng.uniform(0.25, 0.75)) * span_x
-        shift_y = float(rng.uniform(0.25, 0.75)) * span_y
+        shift_x = float(rng.uniform(0.25, 0.75)) * wrap_span_x
+        shift_y = float(rng.uniform(0.25, 0.75)) * wrap_span_y
         cos_t = 1.0
         sin_t = 0.0
 
@@ -678,8 +745,8 @@ def generate_fake_poi_catalog(
             new_x = cx + (cos_t * dx - sin_t * dy) + shift_x
             new_y = cy + (sin_t * dx + cos_t * dy) + shift_y
         else:
-            new_x = minx + np.mod((xs - minx) + shift_x, span_x)
-            new_y = miny + np.mod((ys - miny) + shift_y, span_y)
+            new_x = wrap_minx + np.mod((xs - wrap_minx) + shift_x, wrap_span_x)
+            new_y = wrap_miny + np.mod((ys - wrap_miny) + shift_y, wrap_span_y)
 
         fake_gdf = gdf.copy()
         fake_gdf["x"] = new_x
@@ -722,6 +789,9 @@ def select_bandwidth_nested_cv(
     strategy: CVStrategy = "loso",
     n_splits: int = 5,
     random_state: int = 42,
+    X_base: pd.DataFrame | None = None,
+    include_temporal_interactions: bool = False,
+    timestamp_used: str | None = None,
 ) -> float:
     """Select optimal KDE bandwidth strictly inside training-fold spatial CV.
 
@@ -729,19 +799,21 @@ def select_bandwidth_nested_cv(
     bandwidth in ``bandwidths_m`` via inner spatial CV on ``(coords_metric, y)`` and
     returns the bandwidth minimizing inner spatial RMSE.
     """
-    bw_list = sorted(set(float(b) for b in bandwidths_m if b > 0))
+    bw_list = sorted(set(float(b) for b in bandwidths_m if math.isfinite(float(b)) and float(b) > 0))
     if not bw_list:
-        raise ValueError("bandwidths_m must contain at least one positive bandwidth.")
-    if len(bw_list) == 1 or len(y) < 4 or not categories:
-        return bw_list[0]
+        raise ValueError("bandwidths_m must contain at least one finite positive bandwidth.")
+
+    names = np.asarray(sensor_names, dtype=str)
+    n_unique_sensors = len(set(names.tolist()))
+    if len(bw_list) == 1 or len(y) < 4 or n_unique_sensors < 2 or not categories:
+        return bw_list[len(bw_list) // 2]
 
     # Local imports avoid circular dependency between kde.py and evaluation.py
-    from sensingbee.evaluation import _filter_aux_for_fold, iter_spatial_splits
+    from sensingbee.evaluation import _concat_feature_frames, _filter_aux_for_fold, iter_spatial_splits
     from sensingbee.models import create_model
 
     coords = np.asarray(coords_metric, dtype=float)
     y_arr = np.asarray(y, dtype=float).ravel()
-    names = np.asarray(sensor_names, dtype=str)
 
     # Pure spatial models ignore X_urban; evaluate bandwidth sensitivity using rfsi
     eval_model: ModelName = (
@@ -757,15 +829,20 @@ def select_bandwidth_nested_cv(
     elif eval_model == "hist_gb":
         kwargs["max_iter"] = min(int(kwargs.get("max_iter", 80)), 40)
 
-    inner_splits = list(
-        iter_spatial_splits(
-            names,
-            coords,
-            strategy=strategy,
-            n_splits=min(int(n_splits), max(2, len(set(names.tolist())))),
-            random_state=random_state,
+    try:
+        inner_splits = list(
+            iter_spatial_splits(
+                names,
+                coords,
+                strategy=strategy,
+                n_splits=min(int(n_splits), max(2, n_unique_sensors)),
+                random_state=random_state,
+            )
         )
-    )
+    except ValueError:
+        return bw_list[len(bw_list) // 2]
+    if not inner_splits:
+        return bw_list[len(bw_list) // 2]
 
     best_bw = bw_list[0]
     best_rmse = float("inf")
@@ -778,6 +855,10 @@ def select_bandwidth_nested_cv(
             bandwidth_m=bw,
             kernel=kernel,
         )
+        if include_temporal_interactions:
+            X_kde = apply_temporal_interactions(X_kde, timestamp_used)
+        X_full = _concat_feature_frames(X_base, X_kde)
+
         oof = np.full(len(y_arr), np.nan, dtype=float)
         for tr_idx, va_idx in inner_splits:
             va_names = set(names[va_idx].tolist())
@@ -785,13 +866,13 @@ def select_bandwidth_nested_cv(
             est = create_model(eval_model, **kwargs)
             est.fit(
                 coords[tr_idx],
-                X_kde.iloc[tr_idx].reset_index(drop=True),
+                X_full.iloc[tr_idx].reset_index(drop=True) if X_full is not None else None,
                 y_arr[tr_idx],
                 aux_data=aux_tr,
             )
             oof[va_idx] = est.predict(
                 coords[va_idx],
-                X_kde.iloc[va_idx].reset_index(drop=True),
+                X_full.iloc[va_idx].reset_index(drop=True) if X_full is not None else None,
             )
         valid = np.isfinite(oof)
         if not np.any(valid):
