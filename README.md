@@ -82,6 +82,8 @@ PYTHONPATH=src python3 -m sensingbee.api.app
 
 Ao abrir o SensingBee, o mapa ocupa toda a largura da tela sem painéis fixos disputando espaço:
 
+![Tela principal do dashboard: mapa de contorno NO₂, faixa editorial e veredito do teste placebo](docs/images/ui_overview_contour.png)
+
 1. **Barra superior minimalista (52 px):**
    - **Esquerda — Seletor rápido de Dataset / Variável:** alterne em 1 clique entre `NO2`, `PM2.5`, `Temperature` e `Humidity` (ou entre datasets carregados) para atualizar o mapa imediatamente.
    - **Direita — Ações sob demanda:**
@@ -97,13 +99,18 @@ Ao abrir o SensingBee, o mapa ocupa toda a largura da tela sem painéis fixos di
      - Menu **`Layers ▾`** para ligar/desligar **`Isolines`**, **`Sensors`**, **`AoA Mask`**, **`New Sensors`** e **`City Boundary`**;
      - Controles de zoom (**`+`**, **`−`** e centralizar).
    - **Interação direta:** use a rolagem do mouse para zoom, arraste para navegar e passe o cursor sobre qualquer ponto para ver valor estimado, faixa de 90%, confiabilidade e densidade urbana.
-4. **Gaveta lateral deslizante (Slide-Over Drawer — fechada por padrão):**
-   - **Aba `Configure`:** escolha o `Timestamp`, os modelos (`IDW`, `Ordinary Kriging`, `RFSI`, `HistGB Spatial`, `Regression Kriging`), a estratégia de validação (`Spatial Block CV`, `LOSO (Spatial)`, `Random K-Fold (Ablation)`), o modo geográfico (`KDE Density (points/km²)`, `Cell Count (sjoin)`, `Fake Map Control (Placebo)`, `No Geography`), `Bandwidths (m)`, resolução do grid (`Grid Res. (m)`), nível de confiança (`Confidence (%)`), quantidade de **`New Sensors`** e clique em **`Run Experiment`**.
-   - **Aba `Data Quality`:** clique em **`Upload CSV / GeoJSON`** (requer **`Live API`**; aceita `samples.csv`, `sensors.csv`/`sensors.geojson` e `city.geojson` opcional) ou **`Reset Newcastle Demo`**, e audite métricas como número de sensores, espaçamento mediano, maior lacuna (`Max Gap`), leituras suspeitas e outliers.
-5. **Relatório científico em 3 abas abaixo do mapa:**
-   - **`Geography Check`** *(aba padrão)*: veredito claro mostrando se a densidade real do mapa superou o **mapa deslocado (placebo)** e o modo sem mapa, lado a lado com as principais variáveis explicativas (*Top Feature Drivers*).
+4. **Relatório científico em 3 abas abaixo do mapa:**
+   - **`Geography Check`** *(aba padrão)*: veredito claro mostrando se a densidade real do mapa superou o **mapa deslocado (placebo)** e o modo sem mapa, lado a lado com as principais variáveis explicativas (*Top Drivers*).
    - **`Model Benchmark`**: tabela comparativa de RMSE, MAE, $R^2$, Moran's I, cobertura real (**PICP**), largura média (**MPIW**) e tempo de execução — com nota automática caso `Random K-Fold` apresente vazamento espacial relevante.
    - **`Sensor Expansion`**: tabela ranqueada dos melhores locais para novos sensores (clicar em qualquer linha centraliza e destaca o pino no mapa) lado a lado com a curva de degradação por escassez de sensores (*Sparsity Degradation Curve*).
+
+![Camada de densidade urbana (Urban KDE) e relatório Geography Check com teste de mapa placebo e Top Drivers](docs/images/ui_urban_kde_report.png)
+
+5. **Gaveta lateral deslizante (Slide-Over Drawer — fechada por padrão):**
+   - **Aba `Configure`:** escolha o `Timestamp`, os modelos (`IDW`, `Ordinary Kriging`, `RFSI`, `HistGB Spatial`, `Regression Kriging`), a estratégia de validação (`Spatial Block CV`, `LOSO (Spatial)`, `Random K-Fold (Ablation)`), o modo geográfico (`KDE Density (points/km²)`, `Cell Count (sjoin)`, `Fake Map Control (Placebo)`, `No Geography`), `Bandwidths (m)`, resolução do grid (`Grid Res. (m)`), nível de confiança (`Confidence (%)`), quantidade de **`New Sensors`** e clique em **`Run Experiment`**.
+   - **Aba `Data Quality`:** clique em **`Upload CSV / GeoJSON`** (requer **`Live API`**; aceita `samples.csv`, `sensors.csv`/`sensors.geojson` e `city.geojson` opcional) ou **`Reset Newcastle Demo`**, e audite métricas como número de sensores, espaçamento mediano, maior lacuna (`Max Gap`), leituras suspeitas e outliers.
+
+![Camada de incerteza (faixa de 90%) com os 5 pontos sugeridos e gaveta lateral Configure aberta](docs/images/ui_configure_drawer.png)
 
 ---
 

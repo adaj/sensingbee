@@ -244,7 +244,23 @@ Ao final do pipeline (veja o notebook [`notebooks/01_newcastle_uo_osm_ingestion.
 | **Variáveis de Sensores Interpoladas** | `pred_NO2`, `pred_Temperature`, ... | Superfície contínua prevista pelo melhor modelo |
 | **Incerteza & Confiabilidade** | `lower_NO2`, `upper_NO2`, `uncertainty_NO2`, `within_aoa_NO2` | Faixa de confiança conformal (ex.: 90%) + máscara booleana `AoA` |
 
-### 6.5 Como Reproduzir as Figuras e os Experimentos
+### 6.5 Na Prática: Tour Visual pelo Dashboard Interativo
+
+Tudo o que foi apresentado acima pode ser explorado diretamente no navegador em **[https://adaj.github.io/sensingbee/](https://adaj.github.io/sensingbee/)** (ou rodando localmente via FastAPI):
+
+- **1. Mapa principal de contorno (`Interpolation`):** abre com foco total no mapa da cidade, faixa de resumo em 1 linha e veredito do teste de mapa deslocado logo abaixo.
+
+![Dashboard SensingBee — Visão principal com mapa de contorno de NO₂](images/ui_overview_contour.png)
+
+- **2. Densidade urbana (`Urban KDE`) + Verificação do Mapa Real vs. Placebo (`Geography Check`):** permite inspecionar a densidade contínua de vias/POIs no mesmo grid e comparar diretamente o erro real frente ao placebo e às variáveis mais importantes (*Top Drivers*).
+
+![Dashboard SensingBee — Camada de densidade urbana e tabela de ablação com Top Drivers](images/ui_urban_kde_report.png)
+
+- **3. Mapa de incerteza (`Uncertainty`) + Gaveta de configuração sob demanda (`Configure`):** mostra onde a margem de erro de 90% é mais alta (guiando os pinos `#1–#5`) e concentra todos os parâmetros avançados na gaveta lateral recolhível, sem poluir a tela inicial.
+
+![Dashboard SensingBee — Camada de incerteza 90% com pinos sugeridos e gaveta Configure aberta](images/ui_configure_drawer.png)
+
+### 6.6 Como Reproduzir as Figuras e os Experimentos
 
 ```bash
 # Regenerar as 4 figuras deste guia em docs/images/
